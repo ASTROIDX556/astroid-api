@@ -89,7 +89,7 @@ export const authEnvSchema = z.object({
   PASSKEY_RP_ID: z.string().default('localhost'),
   PASSKEY_RP_NAME: z.string().default('Astroid'),
   PASSKEY_ORIGIN: z.string().default('http://localhost:3001'),
-  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().default(86400),
+  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().max(2592000).default(86400),
 });
 
 export const stellarEnvSchema = z.object({
@@ -364,6 +364,11 @@ export const rateLimitEnvSchema = z.object({
   RATE_LIMIT_WEBHOOK_CREATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
   RATE_LIMIT_WEBHOOK_ROTATE_MAX: z.coerce.number().int().positive().default(10),
   RATE_LIMIT_WEBHOOK_ROTATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
+  RATE_LIMIT_CREDENTIAL_PER_MINUTE: z.coerce.number().int().positive().default(120),
+  RATE_LIMIT_CREDENTIAL_MINUTE_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_CREDENTIAL_PER_DAY: z.coerce.number().int().positive().default(10000),
+  RATE_LIMIT_CREDENTIAL_DAY_WINDOW_SECONDS: z.coerce.number().int().positive().default(86400),
+  RATE_LIMIT_CREDENTIAL_QUOTA_CACHE_SECONDS: z.coerce.number().int().positive().default(60),
 });
 
 export const healthEnvSchema = z.object({
@@ -390,6 +395,14 @@ export const shutdownEnvSchema = z.object({
   // resource-close headroom below the orchestrator's kill deadline (Kubernetes
   // terminationGracePeriodSeconds defaults to 30s).
   SHUTDOWN_GRACE_PERIOD_MS: z.coerce.number().int().positive().default(20_000),
+});
+
+export const rotationEnvSchema = z.object({
+  API_KEY_ROTATION_GRACE_PERIOD_HOURS: z
+    .coerce.number()
+    .int()
+    .positive()
+    .default(24),
 });
 
 export const aiEnvSchema = z.object({
