@@ -83,7 +83,6 @@ export class WebhookDeliveryService {
       const baseOptions = this.config ? webhookJobOptionsFor(this.settings) : webhookJobOptions;
       const options: JobsOptions & { group?: string } = {
         ...baseOptions,
-        jobId: buildWebhookJobId(data.eventId, data.webhookId),
         group: buildWebhookConcurrencyGroup(data.webhookId),
       };
       await this.webhookQueue.add(

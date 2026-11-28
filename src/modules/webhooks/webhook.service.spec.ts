@@ -75,8 +75,7 @@ describe('Webhook signing & delivery', () => {
             signal: AbortSignal.timeout(options.timeoutMs),
           });
           const headers: Record<string, string | string[] | undefined> = {};
-          const responseHeaders = response.headers ?? new Headers();
-          for (const [key, value] of responseHeaders.entries()) {
+          for (const [key, value] of response.headers.entries()) {
             headers[key.toLowerCase()] = value;
           }
           return { status: response.status, headers };
