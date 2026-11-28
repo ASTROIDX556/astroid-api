@@ -51,7 +51,11 @@ describe('WebhooksProcessor', () => {
           body: options.body.toString('utf8'),
           signal: AbortSignal.timeout(options.timeoutMs),
         });
-        return { status: response.status };
+        const headers: Record<string, string | string[] | undefined> = {};
+        for (const [key, value] of response.headers.entries()) {
+          headers[key.toLowerCase()] = value;
+        }
+        return { status: response.status, headers };
       },
     };
     processor = new WebhooksProcessor(mockPrisma as never, undefined, undefined, destinationPolicy);
@@ -143,6 +147,28 @@ describe('WebhooksProcessor', () => {
         await expect(processor.process(job)).rejects.toThrow(UnrecoverableError);
       });
     }
+
+    it('moves a permanent 4xx straight to DEAD_LETTER without retrying', async () => {
+      const upsert = vi.fn().mockResolvedValue({});
+      mockPrisma.webhookDelivery = { upsert };
+      fetchSpy.mockResolvedValue({
+        ok: false,
+        status: 422,
+        text: () => Promise.resolve('Unprocessable Entity'),
+      });
+
+      await expect(processor.process(createMockJob())).rejects.toThrow(UnrecoverableError);
+
+      expect(upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            status: 'DEAD_LETTER',
+            responseStatus: 422,
+            failureCode: 'HTTP_422',
+          }),
+        }),
+      );
+    });
 
     it('does not throw UnrecoverableError for 500 (transient)', async () => {
       fetchSpy.mockResolvedValue({
@@ -312,7 +338,7 @@ describe('WebhooksProcessor', () => {
       );
 
       expect(upsert).toHaveBeenCalledWith(
-        expect.objectContaining({ create: expect.objectContaining({ status: 'FAILED' }) }),
+        expect.objectContaining({ create: expect.objectContaining({ status: 'DEAD_LETTER' }) }),
       );
       expect(emit).toHaveBeenCalledWith(
         DomainEventName.WebhookPermanentlyFailed,
@@ -359,7 +385,7 @@ describe('WebhooksProcessor', () => {
         {
           post: async (_url, options) => {
             AbortSignal.timeout(options.timeoutMs);
-            return { status: 200 };
+            return { status: 200, headers: {} };
           },
         },
         { get: () => ({
@@ -381,7 +407,7 @@ describe('WebhooksProcessor', () => {
   });
 
   describe('retry lifecycle', () => {
-    it('marks the delivery RETRYING while attempts remain and FAILED on the last attempt', async () => {
+    it('marks the delivery RETRYING while attempts remain and DEAD_LETTER on the last attempt', async () => {
       const upsert = vi.fn().mockResolvedValue({});
       mockPrisma.webhookDelivery = { upsert };
       fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
@@ -401,7 +427,7 @@ describe('WebhooksProcessor', () => {
         'RETRYING',
         'RETRYING',
         'RETRYING',
-        'FAILED',
+        'DEAD_LETTER',
       ]);
       expect(writes.map((write) => write.update.attempts)).toEqual([1, 2, 3, 4, 5]);
     });
@@ -413,7 +439,9 @@ describe('WebhooksProcessor', () => {
         undefined,
         { recordTerminalFailure } as never,
         {
-          post: async () => ({ status: 503 }),
+          post: async () => {
+            return { status: 503, headers: {} };
+          },
         },
       );
       fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
@@ -443,12 +471,76 @@ describe('WebhooksProcessor', () => {
         undefined,
         { recordTerminalFailure } as never,
         {
-          post: async () => ({ status: 503 }),
+          post: async () => {
+            return { status: 503, headers: {} };
+          },
         },
       );
       fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
 
       await expect(auditedProcessor.process(createMockJob())).rejects.toThrow('HTTP 503');
+
+      expect(recordTerminalFailure).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dead-letter integration', () => {
+    const withDeadLetter = (
+      recordTerminalFailure: ReturnType<typeof vi.fn>,
+      status = 503,
+    ) =>
+      new WebhooksProcessor(
+        mockPrisma as never,
+        undefined,
+        undefined,
+        { post: async () => ({ status, headers: {} }) },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { recordTerminalFailure } as never,
+      );
+
+    it('dead-letters a delivery that exhausts its configured attempts', async () => {
+      const recordTerminalFailure = vi.fn().mockResolvedValue(undefined);
+      fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
+
+      const job = createMockJob({ attemptsMade: 4 } as Partial<Job<WebhookJobData>>);
+      await expect(withDeadLetter(recordTerminalFailure).process(job)).rejects.toThrow('HTTP 503');
+
+      expect(recordTerminalFailure).toHaveBeenCalledTimes(1);
+      expect(recordTerminalFailure).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'job-1', data: expect.objectContaining({ eventId: EVENT_ID }) }),
+        expect.objectContaining({
+          failedReason: 'HTTP 503',
+          attemptsMade: 5,
+          responseStatus: 503,
+        }),
+      );
+    });
+
+    it('dead-letters a permanent rejection on the first attempt', async () => {
+      const recordTerminalFailure = vi.fn().mockResolvedValue(undefined);
+      fetchSpy.mockResolvedValue({ ok: false, status: 404, text: () => Promise.resolve('gone') });
+
+      await expect(
+        withDeadLetter(recordTerminalFailure, 404).process(createMockJob()),
+      ).rejects.toThrow(UnrecoverableError);
+
+      expect(recordTerminalFailure).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ failedReason: 'HTTP 404', attemptsMade: 1, responseStatus: 404 }),
+      );
+    });
+
+    it('does not dead-letter a delivery that still has retries left', async () => {
+      const recordTerminalFailure = vi.fn().mockResolvedValue(undefined);
+      fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
+
+      await expect(
+        withDeadLetter(recordTerminalFailure).process(createMockJob({ attemptsMade: 1 } as Partial<Job<WebhookJobData>>)),
+      ).rejects.toThrow('HTTP 503');
 
       expect(recordTerminalFailure).not.toHaveBeenCalled();
     });

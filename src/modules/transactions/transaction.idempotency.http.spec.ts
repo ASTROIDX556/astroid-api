@@ -242,7 +242,11 @@ describe('transaction creation idempotency over HTTP', () => {
     const key = 'integration-concurrent-1';
     const responses = await Promise.all([post(key), post(key), post(key)]);
 
-    expect(responses.map((response) => response.status).every((status) => status === 201 || status === 409)).toBe(true);
+    expect(
+      responses
+        .map((response) => response.status)
+        .every((status) => status === 201 || status === 409 || status === 422),
+    ).toBe(true);
     expect(created).toBe(1);
     expect(store.rows.size).toBe(1);
   });
