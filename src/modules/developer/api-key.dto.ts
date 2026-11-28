@@ -16,6 +16,8 @@ export const createApiKeySchema = z
       .default([...DEFAULT_API_KEY_SCOPES]),
     permissions: z.array(z.string().max(60)).max(50).default([]),
     allowedIps: z.array(z.string().max(45)).max(50).default([]),
+    rateLimitPerMinute: z.number().int().positive().max(100000).optional(),
+    rateLimitPerDay: z.number().int().positive().max(10000000).optional(),
     expiresInDays: z.number().int().positive().max(365).optional(),
     // Optional per-key request budget (requests per rate-limit window).
     rateLimitPerMinute: z.number().int().min(1).max(60_000).optional(),
@@ -28,7 +30,8 @@ export const rotateApiKeySchema = z
     gracePeriodSeconds: z.number().int().positive().max(2592000).optional(),
     expiresInDays: z.number().int().positive().max(365).optional(),
   })
-  .strict();
+  .strict()
+  .default({});
 export type RotateApiKeyInput = z.input<typeof rotateApiKeySchema>;
 
 // ── Swagger DTOs ──
@@ -58,6 +61,20 @@ export class CreateApiKeyDto {
     example: ['192.168.1.50', '10.0.0.0/24'],
   })
   allowedIps?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Optional requests-per-minute override for this key. Omit to keep the configured tier limit.',
+    example: 600,
+  })
+  rateLimitPerMinute?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional requests-per-day override for this key. Omit to keep the configured default quota.',
+    example: 100000,
+  })
+  rateLimitPerDay?: number;
 
   @ApiPropertyOptional({ description: 'Optional expiry in days (max 365)' })
   expiresInDays?: number;

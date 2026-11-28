@@ -215,7 +215,7 @@ describe('GlobalExceptionFilter', () => {
       });
     });
 
-    it('maps P2000 (value too long) to 422 VALIDATION_ERROR', () => {
+    it('maps P2000 (value too long) to 400 BAD_REQUEST', () => {
       const { host, response } = buildHost();
       const error = new Prisma.PrismaClientKnownRequestError('Value too long for field', {
         code: 'P2000',
@@ -224,8 +224,8 @@ describe('GlobalExceptionFilter', () => {
 
       filter.catch(error, host);
 
-      expect(response.status).toHaveBeenCalledWith(422);
-      expect(renderedBody(response).code).toBe(ErrorCode.VALIDATION_ERROR);
+      expect(response.status).toHaveBeenCalledWith(400);
+      expect(renderedBody(response).code).toBe(ErrorCode.BAD_REQUEST);
     });
 
     it('maps unknown Prisma request errors to 500 INTERNAL_ERROR', () => {

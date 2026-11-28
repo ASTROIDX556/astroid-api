@@ -13,6 +13,18 @@ export const appEnvSchema = z.object({
   API_PREFIX: z.string().default('api/v1'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   CORS_ORIGINS: z.string().default('*'),
+  // Extra field names to redact from structured logs and error reports, on top
+  // of the built-in list in src/common/helpers/audit-sanitizer.ts. Comma
+  // separated; matching is case-insensitive and ignores `_`, `-` and spaces.
+  LOG_REDACT_FIELDS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0),
+    ),
 });
 
 export const databaseEnvSchema = z.object({
@@ -67,6 +79,9 @@ export const balanceCacheEnvSchema = z.object({
   // Namespace of the cache entries. Two deployments (staging, production, …)
   // that share a Redis instance never share a balance entry.
   BALANCE_CACHE_ENV: z.string().min(1).default(process.env.NODE_ENV ?? 'development'),
+  // Native XLM balance below which a wallet is reported as low. Read by the
+  // balance cache watcher on every refresh.
+  LOW_XLM_THRESHOLD: z.coerce.number().nonnegative().default(10),
 });
 
 export const authEnvSchema = z.object({
@@ -77,7 +92,7 @@ export const authEnvSchema = z.object({
   PASSKEY_RP_ID: z.string().default('localhost'),
   PASSKEY_RP_NAME: z.string().default('Astroid'),
   PASSKEY_ORIGIN: z.string().default('http://localhost:3001'),
-  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().default(86400),
+  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().max(2592000).default(86400),
 });
 
 export const stellarEnvSchema = z.object({
@@ -100,6 +115,19 @@ export const stellarEnvSchema = z.object({
   // Static fee limit, in stroops, used alongside the fallback gas limit.
   STELLAR_FALLBACK_FEE_STROOPS: z.coerce.number().int().nonnegative().default(100_000),
   STELLAR_ANCHOR_ASSETS: z.string().default(''),
+  // Soroban RPC resilience (see src/integrations/stellar/soroban.client.ts).
+  // Per-attempt timeout for an outbound Soroban RPC call.
+  STELLAR_SOROBAN_RPC_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(5_000),
+  // Total attempts per call, including the first. Only timeouts, connection
+  // errors, 5xx and 429 are retried.
+  STELLAR_SOROBAN_RPC_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(3).default(3),
+  // Base and maximum delay of the jittered exponential backoff between attempts.
+  STELLAR_SOROBAN_RPC_RETRY_BASE_DELAY_MS: z.coerce.number().int().positive().default(250),
+  STELLAR_SOROBAN_RPC_RETRY_MAX_DELAY_MS: z.coerce.number().int().positive().default(2_000),
+  // Consecutive failed attempts that open the circuit breaker.
+  STELLAR_SOROBAN_RPC_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().int().positive().default(5),
+  // How long the circuit stays open before a single half-open probe.
+  STELLAR_SOROBAN_RPC_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().positive().default(30_000),
 });
 
 export const priceOracleEnvSchema = z.object({
@@ -209,6 +237,13 @@ export const queueEnvSchema = z.object({
   WEBHOOK_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(5_000),
   WEBHOOK_FAILED_JOB_RETENTION_SECONDS: z.coerce.number().int().positive().max(2_592_000).default(86_400),
   WEBHOOK_DEAD_LETTER_RETENTION_SECONDS: z.coerce.number().int().positive().max(2_592_000).default(604_800),
+  /** Enable the queue observability endpoint (off by default). */
+  QUEUE_OBSERVABILITY_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  /** Maximum failed jobs to return per queue (capped at 20). */
+  QUEUE_OBSERVABILITY_MAX_FAILED_JOBS: z.coerce.number().int().min(1).max(20).default(10),
 });
 
 /**
@@ -265,18 +300,20 @@ export const budgetAlertEnvSchema = z.object({
     .string()
     .default('80,100')
     .transform((value) =>
-      Array.from(
-        new Set(
-          value
-            .split(',')
-            .map((part) => Number(part.trim()))
-            .filter((threshold) => Number.isInteger(threshold) && threshold > 0 && threshold <= 1_000),
-        ),
-      ).sort((a, b) => a - b),
+      value
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0),
     )
-    .refine((thresholds) => thresholds.length > 0, {
-      message: 'must contain at least one positive integer threshold',
-    }),
+    .refine((parts) => parts.length > 0, {
+      message: 'must contain at least one threshold',
+    })
+    .refine(
+      (parts) =>
+        parts.every((part) => /^\d+$/.test(part) && Number(part) >= 1 && Number(part) <= 100),
+      { message: 'must be comma-separated whole percentages between 1 and 100' },
+    )
+    .transform((parts) => Array.from(new Set(parts.map(Number))).sort((a, b) => a - b)),
 });
 
 export const throttleEnvSchema = z.object({
@@ -330,6 +367,11 @@ export const rateLimitEnvSchema = z.object({
   RATE_LIMIT_WEBHOOK_CREATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
   RATE_LIMIT_WEBHOOK_ROTATE_MAX: z.coerce.number().int().positive().default(10),
   RATE_LIMIT_WEBHOOK_ROTATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
+  RATE_LIMIT_CREDENTIAL_PER_MINUTE: z.coerce.number().int().positive().default(120),
+  RATE_LIMIT_CREDENTIAL_MINUTE_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_CREDENTIAL_PER_DAY: z.coerce.number().int().positive().default(10000),
+  RATE_LIMIT_CREDENTIAL_DAY_WINDOW_SECONDS: z.coerce.number().int().positive().default(86400),
+  RATE_LIMIT_CREDENTIAL_QUOTA_CACHE_SECONDS: z.coerce.number().int().positive().default(60),
 });
 
 export const healthEnvSchema = z.object({
@@ -356,6 +398,14 @@ export const shutdownEnvSchema = z.object({
   // resource-close headroom below the orchestrator's kill deadline (Kubernetes
   // terminationGracePeriodSeconds defaults to 30s).
   SHUTDOWN_GRACE_PERIOD_MS: z.coerce.number().int().positive().default(20_000),
+});
+
+export const rotationEnvSchema = z.object({
+  API_KEY_ROTATION_GRACE_PERIOD_HOURS: z
+    .coerce.number()
+    .int()
+    .positive()
+    .default(24),
 });
 
 export const aiEnvSchema = z.object({

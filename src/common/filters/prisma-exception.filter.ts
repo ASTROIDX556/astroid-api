@@ -1,94 +1,36 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus, Logger } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
-import { ErrorCode } from '../constants/error-codes';
+import { mapPrismaError } from '../exceptions/prisma-error.mapper';
 import {
   buildProblemDetails,
+  resolvePrisma,
   resolveProblemRequestId,
   sendProblemDetails,
   ResolvedError,
 } from './problem-details.util';
 
 /**
- * Translates Prisma errors into stable HTTP status codes, machine-readable ErrorCodes,
- * and safe messages that never expose database internals, schema details, or raw SQL.
+ * Translates Prisma errors into stable HTTP status codes, machine-readable
+ * ErrorCodes and safe messages that never expose database internals, schema
+ * details or raw SQL. Kept as an alias of {@link resolvePrisma}; both delegate
+ * to the shared `mapPrismaError` mapper.
  */
 export function resolvePrismaError(exception: unknown): ResolvedError {
-  if (exception instanceof Prisma.PrismaClientKnownRequestError) {
-    if (exception.code === 'P2025') {
-      return {
-        status: HttpStatus.NOT_FOUND,
-        code: ErrorCode.NOT_FOUND,
-        detail: 'Resource not found',
-      };
-    }
-
-    if (exception.code === 'P2002') {
-      const target = exception.meta?.target;
-      let field = '';
-      if (Array.isArray(target) && target.length > 0) {
-        field = target.join(', ');
-      } else if (typeof target === 'string') {
-        field = target;
-      }
-
-      const detail = field
-        ? `A resource with this ${field} already exists`
-        : 'A resource with these unique attributes already exists';
-
-      return {
-        status: HttpStatus.CONFLICT,
-        code: ErrorCode.CONFLICT,
-        detail,
-      };
-    }
-
-    if (exception.code === 'P2003') {
-      return {
-        status: HttpStatus.CONFLICT,
-        code: ErrorCode.CONFLICT,
-        detail:
-          'Foreign key constraint failed: referenced resource does not exist or has dependent records',
-      };
-    }
-
-    if (exception.code === 'P2000') {
-      return {
-        status: HttpStatus.UNPROCESSABLE_ENTITY,
-        code: ErrorCode.VALIDATION_ERROR,
-        detail: 'Provided value exceeds maximum allowed length for field',
-      };
-    }
-
-    // All other known Prisma request codes return generic 500 without leaking SQL or internals
-    return {
-      status: HttpStatus.INTERNAL_SERVER_ERROR,
-      code: ErrorCode.INTERNAL_ERROR,
-      detail: 'An unexpected database error occurred',
-    };
-  }
-
-  if (exception instanceof Prisma.PrismaClientValidationError) {
-    return {
-      status: HttpStatus.BAD_REQUEST,
-      code: ErrorCode.BAD_REQUEST,
-      detail: 'Invalid database query or input data',
-    };
-  }
-
-  // Unknown Prisma errors, initialization errors, or rust panic errors
-  return {
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    code: ErrorCode.INTERNAL_ERROR,
-    detail: 'An unexpected database error occurred',
-  };
+  return resolvePrisma(exception);
 }
 
 /**
- * Dedicated exception filter for Prisma database persistence failures.
- * Maps known error codes (P2002, P2025, P2003, P2000, validation errors)
- * to standard problem details response envelopes, preserving requestId and logging
- * internal details only server-side.
+ * Dedicated exception filter for Prisma database persistence failures. Maps
+ * them through the shared mapper (P2002 → 409, P2025 → 404, P2003 → 409,
+ * P2000 → 400, P2023 → 400, validation errors → 400, initialisation errors and
+ * engine panics → 503, anything else → 500) to the standard problem details
+ * envelope with the requestId.
+ *
+ * The client only ever receives the mapped code and a fixed, client-safe
+ * message. The full original error — Prisma's message, error code, `meta` and
+ * stack — is logged server-side with the requestId: 5xx at error level, 4xx at
+ * warn level, the same levels as every other error.
  */
 @Catch(
   Prisma.PrismaClientKnownRequestError,
@@ -109,19 +51,22 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     const resolved = resolvePrismaError(exception);
     const body = buildProblemDetails(resolved, request, requestId);
 
-    const prismaCode =
-      exception instanceof Prisma.PrismaClientKnownRequestError ? exception.code : undefined;
+    const prismaCode = mapPrismaError(exception)?.prismaCode;
     const prismaMeta =
       exception instanceof Prisma.PrismaClientKnownRequestError ? exception.meta : undefined;
+    const errorClass = exception instanceof Error ? exception.constructor.name : typeof exception;
+    // The stack's first line carries Prisma's original message, so this is the
+    // full original error. It goes to the server log only, never to the client.
+    const original = exception instanceof Error ? (exception.stack ?? exception.message) : String(exception);
 
     if (body.status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-        `[${requestId}] ${request.method} ${request.url} -> ${body.status} ${body.code}: Database error (code: ${prismaCode ?? 'UNKNOWN'}, meta: ${JSON.stringify(prismaMeta ?? {})})`,
-        exception instanceof Error ? exception.stack : undefined,
+        `[${requestId}] ${request.method} ${request.url} -> ${body.status} ${body.code}: Database error (${errorClass}, code: ${prismaCode ?? 'UNKNOWN'}, meta: ${JSON.stringify(prismaMeta ?? {})})`,
+        original,
       );
     } else {
       this.logger.warn(
-        `[${requestId}] ${request.method} ${request.url} -> ${body.status} ${body.code}: ${body.detail} (Prisma code: ${prismaCode ?? 'N/A'})`,
+        `[${requestId}] ${request.method} ${request.url} -> ${body.status} ${body.code}: ${body.detail} (${errorClass}, Prisma code: ${prismaCode ?? 'N/A'}, meta: ${JSON.stringify(prismaMeta ?? {})})\n${original}`,
       );
     }
 

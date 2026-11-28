@@ -313,6 +313,38 @@ describe('AstroidThrottlerGuard', () => {
     });
   });
 
+  describe('per-key limit override', () => {
+    it('replaces the steady-state limit with the API key override', async () => {
+      const { increment, call } = await prepare({ rateLimitPerMinute: 5 });
+
+      await expect(call(throttlerNamed('api'))).resolves.toBe(true);
+
+      expect(increment).toHaveBeenCalledWith(
+        expect.any(String),
+        60_000,
+        5,
+        60_000,
+        'api',
+      );
+    });
+
+    it('does not raise the burst allowance with the override', async () => {
+      const { increment, call } = await prepare({ rateLimitPerMinute: 500 });
+
+      await call(throttlerNamed('api-burst'));
+
+      expect(increment.mock.calls[0][2]).toBe(10);
+    });
+
+    it('keeps the tier limit when the key has no override', async () => {
+      const { increment, call } = await prepare();
+
+      await call(throttlerNamed('api'));
+
+      expect(increment.mock.calls[0][2]).toBe(10);
+    });
+  });
+
   describe('tracking', () => {
     it('falls back to the client IP for anonymous requests', async () => {
       const { guard } = await prepare();
