@@ -130,6 +130,18 @@ against its disposable PostgreSQL service.
   validation, per-asset limits and base-currency conversion.
 - [`docs/audit-archival.md`](docs/audit-archival.md) — the scheduled archival of
   expired audit records into the compressed archive.
+- [`docs/approval-expiry.md`](docs/approval-expiry.md) — the `EXPIRED` proposal
+  state, the repeatable expiry sweep and the 409 guard on decisions.
+- [`docs/balance-cache.md`](docs/balance-cache.md) — the Redis cache-aside for
+  wallet balance reads, its TTL and its invalidation.
+
+## Health Probes
+
+- `GET /health/live` — liveness, `200` while the process runs; touches no dependency.
+- `GET /health/ready` — readiness, `200` when PostgreSQL and Redis answer within the timeout, `503` otherwise.
+
+Both are unauthenticated, never rate limited and served outside the `/api/v1` prefix. See
+[`docs/health-probes.md`](docs/health-probes.md) for the response shape, timeouts and caching.
 
 ## Environment Variables
 

@@ -54,10 +54,16 @@ function buildExhaustedJob(overrides: Record<string, unknown> = {}) {
   return {
     id: 'job-123',
     name: 'webhook-delivery',
-    data: { webhookId: 'wh-1', organizationId: 'org-1', url: 'https://example.com/hook' },
+    data: {
+      webhookId: 'wh-1',
+      eventId: 'evt-1',
+      organizationId: 'org-1',
+      url: 'https://example.com/hook',
+    },
     attemptsMade: 5,
     stacktrace: ['Error: HTTP 500 (attempt 5)', '    at deliver (webhook.worker.ts:88)'],
     opts: { attempts: 5, backoff: { type: 'exponential' } },
+    getState: vi.fn().mockResolvedValue('failed'),
     remove,
     ...overrides,
   };
@@ -186,6 +192,35 @@ describe('DeadLetterService', () => {
       expect(result.requeuedJobId).toMatch(/^dlq-retry-job-123-\d+$/);
     });
 
+    it('refuses to re-drive a delivery that is already in flight', async () => {
+      getJob
+        .mockResolvedValueOnce(buildExhaustedJob())
+        .mockResolvedValueOnce({
+          id: 'webhook-delivery-evt-1-wh-1',
+          getState: vi.fn().mockResolvedValue('active'),
+        });
+
+      await expect(service.requeue(Queues.Webhooks, 'job-123')).rejects.toThrow(
+        /already active/,
+      );
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('re-drives the delivery once the previous attempt is no longer in flight', async () => {
+      getJob
+        .mockResolvedValueOnce(buildExhaustedJob())
+        .mockResolvedValueOnce({
+          id: 'webhook-delivery-evt-1-wh-1',
+          getState: vi.fn().mockResolvedValue('failed'),
+        });
+
+      await expect(service.requeue(Queues.Webhooks, 'job-123')).resolves.toMatchObject({
+        queue: Queues.Webhooks,
+        jobId: 'job-123',
+      });
+      expect(add).toHaveBeenCalledTimes(1);
+    });
+
     it('throws a clear error for an unknown queue', async () => {
       await expect(service.requeue('nope', 'job-123')).rejects.toThrow(
         'Unknown BullMQ queue',
@@ -247,7 +282,12 @@ describe('DeadLetterService', () => {
       ]);
       expect(where.payload).toEqual({ path: ['queue'], equals: 'webhooks' });
       expect(result.items).toHaveLength(1);
-      expect(result.meta).toMatchObject({ offset: 0, limit: 50, total: 1 });
+      expect(result.meta).toMatchObject({
+        page: 1,
+        pageSize: 20,
+        total: 1,
+        totalPages: 1,
+      });
     });
 
     it('slices the ledger with the requested offset/limit and occurredAt sort', async () => {
@@ -269,13 +309,12 @@ describe('DeadLetterService', () => {
       });
       expect(result.items).toEqual([{ id: 'evt-11' }]);
       expect(result.meta).toEqual({
-        offset: 10,
         page: 2,
-        limit: 10,
+        pageSize: 10,
         total: 35,
         totalPages: 4,
-        hasNext: true,
-        hasPrev: true,
+        hasNextPage: true,
+        hasPreviousPage: true,
       });
     });
 
