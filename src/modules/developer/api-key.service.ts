@@ -50,7 +50,6 @@ export class ApiKeyService {
       permissions: input.permissions,
       allowedIps: input.allowedIps || [],
       rateLimitPerMinute: input.rateLimitPerMinute ?? null,
-      rateLimitPerDay: input.rateLimitPerDay ?? null,
       expiresAt,
     });
 
@@ -127,8 +126,8 @@ export class ApiKeyService {
       scopes: key.scopes,
       permissions: key.permissions,
       allowedIps: key.allowedIps,
-      rateLimitPerMinute: key.rateLimitPerMinute,
-      rateLimitPerDay: key.rateLimitPerDay,
+      // A rotated key inherits the budget of the key it replaces.
+      rateLimitPerMinute: key.rateLimitPerMinute ?? null,
       expiresAt: newExpiresAt,
     };
 

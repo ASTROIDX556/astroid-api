@@ -126,34 +126,46 @@ describe('StellarHealthIndicator', () => {
     expect(elapsed).toBeLessThan(1_000);
   });
 
-  describe('checkSorobanRpcHealth', () => {
-    it('probes only the Soroban RPC endpoint', async () => {
-      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
+  describe('checkSorobanRpcReadiness', () => {
+    const healthyRpc = () =>
+      vi.spyOn(global, 'fetch').mockResolvedValue({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ result: { status: 'healthy', latestLedger: 99 } }),
+        json: () => Promise.resolve({ result: { status: 'healthy', latestLedger: 9 } }),
       } as unknown as Response);
 
-      const report = await indicator.checkSorobanRpcHealth();
+    it('reports up without exposing the RPC endpoint URL', async () => {
+      healthyRpc();
 
-      expect(report.status).toBe('up');
-      expect(report.ledgerSequence).toBe(99);
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchSpy.mock.calls[0];
-      expect(String(url)).toBe('https://soroban-testnet.stellar.org');
-      expect(JSON.parse(String(init?.body))).toMatchObject({ method: 'getHealth' });
+      const report = await indicator.checkSorobanRpcReadiness();
+
+      expect(report).toMatchObject({ status: 'up', latencyMs: expect.any(Number) });
+      expect(report).not.toHaveProperty('url');
+      expect(JSON.stringify(report)).not.toContain('soroban-testnet');
     });
 
-    it('reports an unreachable RPC as down without throwing', async () => {
-      vi.spyOn(global, 'fetch').mockRejectedValue(new Error('connect ECONNREFUSED'));
+    it('reports down when the RPC answers with a non-2xx status', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue({
+        ok: false,
+        status: 503,
+        statusText: 'Service Unavailable',
+      } as unknown as Response);
 
-      const report = await indicator.checkSorobanRpcHealth();
+      const report = await indicator.checkSorobanRpcReadiness();
 
       expect(report.status).toBe('down');
-      expect(report.error).toContain('ECONNREFUSED');
+      expect(report).not.toHaveProperty('url');
     });
 
-    it('reports a probe that exhausted its budget as a timeout down result', async () => {
+    it('bounds the probe by the configured RPC timeout', async () => {
+      const config = {
+        getOrThrow: () => ({
+          network: 'testnet',
+          sorobanRpcUrl: 'https://soroban-testnet.stellar.org',
+          sorobanRpc: { timeoutMs: 20 },
+        }),
+      } as unknown as ConfigService;
+      const fastIndicator = new StellarHealthIndicator(config);
       vi.spyOn(global, 'fetch').mockImplementation(
         (_url: RequestInfo | URL, init?: RequestInit) =>
           new Promise((_resolve, reject) => {
@@ -163,10 +175,11 @@ describe('StellarHealthIndicator', () => {
           }),
       );
 
-      const report = await indicator.checkSorobanRpcHealth(20);
+      const started = Date.now();
+      const report = await fastIndicator.checkSorobanRpcReadiness();
 
       expect(report.status).toBe('down');
-      expect(report.error).toContain('timed out');
+      expect(Date.now() - started).toBeLessThan(1_000);
     });
   });
 

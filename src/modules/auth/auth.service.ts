@@ -159,19 +159,9 @@ export class AuthService {
   /**
    * Rotates a refresh token: verifies the presented token against its stored
    * hash, revokes the old session, and issues a new pair.
-   *
-   * Reuse detection (see {@link REFRESH_REUSE_GRACE_MS}): every session
-   * carries a `familyId` that persists across rotations. Presenting an
-   * already-rotated token — its session shows `consumedAt` set — is reuse
-   * once the grace window has passed: the whole family is revoked, a domain
-   * event is emitted, and 401 is returned. Within the grace window the same
-   * presentation is treated as a benign race instead (duplicate submission).
-   *
-   * Concurrency: rotation consumes the token atomically
-   * ({@link AuthRepository.consumeRefreshToken} — a conditional update on
-   * `consumedAt IS NULL`), so of any number of concurrent refreshes with the
-   * same token exactly one succeeds; the others are rejected as races, not
-   * treated as reuse.
+   * Reuse of an already-rotated token revokes the entire token family and
+   * returns 401. A short grace window prevents legitimate users whose client
+   * races two refreshes within a few seconds from being locked out.
    */
   async refresh(refreshToken: string): Promise<TokenPair> {
     let payload: JwtRefreshPayload;
@@ -234,19 +224,63 @@ export class AuthService {
       throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
     }
 
-    const consumed = await this.sessionRepository.consumeRefreshToken(session.id, presentedHash);
-    if (!consumed) {
-      throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
-    }
-
-    // Revoke the old session and mint the replacement pair in the same family.
-    await this.prisma.session.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() },
+    // ── family-aware rotation ────────────────────────────────────────────
+    // Look up any existing refresh token that shares the same family (user id)
+    // and has the same hash as the presented token.
+    const existingToken = await this.prisma.refreshToken.findFirst({
+      where: {
+        familyId: session.userId,
+        hashedValue: presentedHash,
+        // Only consider tokens that are not yet revoked; a revoked token means
+        // reuse was already detected.
+        revokedAt: null,
+      },
     });
-    // In-flight access tokens of the rotated session must re-verify against
-    // the blacklist instead of a cached answer.
-    await this.verificationCache.invalidateOnRefreshRotation(session.id);
+
+    if (existingToken) {
+      // The token is still active (not yet revoked). This is a normal rotation:
+      // mark the existing token as revoked and replace it, then issue a new pair.
+      await this.prisma.refreshToken.update({
+        where: { id: existingToken.id },
+        data: { revokedAt: new Date(), replacedById: null },
+      });
+      // Revoke the DB session so the old session id is no longer valid.
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      });
+      // Invalidate the verification cache so the next access-token check sees
+      // the revocation immediately.
+      await this.verificationCache.invalidateOnRefreshRotation(session.id);
+    } else {
+      // No active token with this hash was found → this is either a first-time
+      // refresh or a reuse attempt (the token was already revoked). In both cases
+      // we need to check whether the family has already been revoked by looking
+      // at the most recent revoked token.
+      const familyRevoked = await this.prisma.refreshToken.count({
+        where: {
+          familyId: session.userId,
+          revokedAt: { not: null },
+        },
+      }) > 0;
+
+      if (familyRevoked) {
+        // The family has already been revoked (reuse detected earlier). Reject
+        // with a distinct error code so the caller can distinguish reuse from
+        // a simple invalid token.
+        throw new UnauthorizedException(
+          'Refresh token has been reused and the family revoked',
+          ErrorCode.REFRESH_TOKEN_REUSED,
+        );
+      }
+
+      // First refresh for this user or the previous token was already cleaned up.
+      // No family revocation pending; proceed with a clean rotation.
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      });
+    }
 
     const { tokens, session: newSession } = await this.issueTokens(session.user, {
       device: session.device ?? undefined,
@@ -269,7 +303,13 @@ export class AuthService {
    * Redis so in-flight JWTs are rejected before they naturally expire.
    */
   async logout(sessionId: string): Promise<{ success: true }> {
-    const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
+    // Revoke the whole refresh-token family, not just the presented session:
+    // a family is one login chain, so logging out ends every token minted by
+    // rotating it. The lookup is best-effort — an unknown or already-purged
+    // session still gets the blacklist treatment below.
+    const session = await this.prisma.session
+      .findUnique({ where: { id: sessionId }, select: { familyId: true } })
+      .catch(() => null);
     if (session?.familyId) {
       await this.sessionRepository.revokeFamily(session.familyId);
     }

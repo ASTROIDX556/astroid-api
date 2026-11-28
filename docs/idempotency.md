@@ -14,7 +14,7 @@ The mechanism lives under `src/common/idempotency`; a handler opts in with
 |---|---|
 | No header | Normal execution. |
 | First request for a key | Executes normally; status, body and request id are stored. |
-| Repeat with the same body after completion | Replays the original status, body and `X-Request-ID`, plus `Idempotency-Replayed: true` (and the legacy `Idempotent-Replay: true`). |
+| Repeat with the same body after completion | Replays the original status, body and `X-Request-ID`, plus `Idempotency-Replayed: true`. |
 | Repeat with a different body | `422` with `IDEMPOTENCY_KEY_MISMATCH`. |
 | Duplicate while the original is still running | `409` with `IDEMPOTENCY_KEY_IN_FLIGHT` and `Retry-After`. |
 | Original failed (including a 5xx) | The reservation is released, so the client may retry. |

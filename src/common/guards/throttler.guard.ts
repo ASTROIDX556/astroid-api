@@ -53,29 +53,35 @@ export class AstroidThrottlerGuard extends ThrottlerGuard {
       return true;
     }
 
-    // A per-key override replaces the tier's requests-per-window budget for the
-    // authenticated API key. The short burst throttler keeps its own allowance,
-    // so a raised steady-state limit cannot be turned into an unbounded spike.
+    // A per-key budget replaces the tier budget for that key only. Burst
+    // throttlers keep their short window, so the steady-state value is not
+    // meaningful there and is left untouched.
     const override = throttler.name?.endsWith('-burst')
       ? undefined
-      : this.apiKeyLimitOverride(context);
+      : this.apiKeyRateLimitOverride(context);
+    if (override === undefined) {
+      return super.handleRequest(requestProps);
+    }
 
-    return super.handleRequest(
-      override === undefined ? requestProps : { ...requestProps, limit: override },
-    );
+    return super.handleRequest({
+      ...requestProps,
+      limit: override,
+      throttler: { ...throttler, limit: override },
+    });
   }
 
   /**
-   * Requests-per-window configured on the calling API key, if any. The key is
-   * attached by the API-key authentication guard; JWT callers never have one.
+   * Request budget stored on the authenticated API key record, if any. Only
+   * API-key principals carry one; a JWT caller keeps the tier budget. Invalid
+   * stored values are ignored rather than enforced as a zero budget.
    */
-  private apiKeyLimitOverride(context: ExecutionContext): number | undefined {
-    const request = context.switchToHttp().getRequest<
-      Request & { apiKey?: { rateLimitPerMinute?: number | null } }
-    >();
-    const limit = request.apiKey?.rateLimitPerMinute;
-    return typeof limit === 'number' && Number.isInteger(limit) && limit > 0
-      ? limit
+  private apiKeyRateLimitOverride(context: ExecutionContext): number | undefined {
+    const request = context.switchToHttp().getRequest<{
+      apiKey?: { rateLimitPerMinute?: number | null };
+    }>();
+    const override = request.apiKey?.rateLimitPerMinute;
+    return typeof override === 'number' && Number.isInteger(override) && override > 0
+      ? override
       : undefined;
   }
 

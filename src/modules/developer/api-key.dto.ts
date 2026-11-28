@@ -19,6 +19,8 @@ export const createApiKeySchema = z
     rateLimitPerMinute: z.number().int().positive().max(100000).optional(),
     rateLimitPerDay: z.number().int().positive().max(10000000).optional(),
     expiresInDays: z.number().int().positive().max(365).optional(),
+    // Optional per-key request budget (requests per rate-limit window).
+    rateLimitPerMinute: z.number().int().min(1).max(60_000).optional(),
   })
   .strict();
 export type CreateApiKeyInput = z.input<typeof createApiKeySchema>;
@@ -76,6 +78,14 @@ export class CreateApiKeyDto {
 
   @ApiPropertyOptional({ description: 'Optional expiry in days (max 365)' })
   expiresInDays?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional per-key request budget (requests per rate-limit window). Omit to be governed by the key scope tier and the global default.',
+    example: 600,
+    minimum: 1,
+  })
+  rateLimitPerMinute?: number;
 }
 
 export class RotateApiKeyDto {
@@ -185,11 +195,12 @@ export class ApiKeyResponseDto {
   })
   allowedIps?: string[];
 
-  @ApiPropertyOptional({ description: 'Requests-per-minute override for this key', example: 600 })
+  @ApiPropertyOptional({
+    description:
+      'Per-key request budget (requests per rate-limit window). Null when the key uses the scope-tier default.',
+    example: 600,
+  })
   rateLimitPerMinute?: number | null;
-
-  @ApiPropertyOptional({ description: 'Requests-per-day override for this key', example: 100000 })
-  rateLimitPerDay?: number | null;
 
   @ApiPropertyOptional({ description: 'Moment the key was last used', example: '2026-01-15T10:30:00.000Z' })
   lastUsedAt?: string;
