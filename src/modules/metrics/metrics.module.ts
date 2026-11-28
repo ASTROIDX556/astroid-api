@@ -2,26 +2,21 @@ import { Module } from '@nestjs/common';
 import { MetricsController } from './metrics.controller';
 import { MetricsService } from './metrics.service';
 import { MetricsAccessGuard } from './metrics-access.guard';
+import { RequestMetricsMiddleware } from './metrics.middleware';
 import { WorkerMetricsService } from './worker-metrics.service';
-import { StreamMetricsService } from './stream-metrics.service';
 
 /**
- * Prometheus metrics module: HTTP duration/counter collection via the global
- * `MetricsInterceptor`, the `/metrics` scrape endpoint, worker job latency/
- * outcome tracking (`WorkerMetricsService`), and per-stream p95/p99 latency
- * aggregation (`StreamMetricsService`).
+ * Prometheus metrics module: HTTP duration/counter collection
+ * (`RequestMetricsMiddleware`), the `/metrics` scrape endpoint,
+ * and worker job latency/outcome tracking (`WorkerMetricsService`).
  *
- * All metric services are exported so workers and other modules can
- * record custom metrics against the shared Prometheus registry.
+ * Both `MetricsService` and `WorkerMetricsService` are exported so
+ * workers and other modules can record custom metrics against the
+ * shared Prometheus registry.
  */
 @Module({
   controllers: [MetricsController],
-  providers: [
-    MetricsService,
-    MetricsAccessGuard,
-    WorkerMetricsService,
-    StreamMetricsService,
-  ],
-  exports: [MetricsService, WorkerMetricsService, StreamMetricsService],
+  providers: [MetricsService, MetricsAccessGuard, RequestMetricsMiddleware, WorkerMetricsService],
+  exports: [MetricsService, WorkerMetricsService],
 })
 export class MetricsModule {}

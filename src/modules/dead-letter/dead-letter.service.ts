@@ -1,18 +1,11 @@
-import { ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Job, Queue, QueueEvents } from 'bullmq';
 import { Queues, QueueName } from '../../queues/queues.constants';
-import { buildWebhookJobId } from '../../queues/webhook.queue';
 import { redisConfig } from '../../config/redis.config';
 import { PrismaService } from '../../database/prisma.service';
 import { DomainEventName } from '../../events/event-names';
 import { isTerminalJobFailure } from '../../workers/dlq.processor';
 import type { Prisma } from '@prisma/client';
-import { Paginated } from '../../common/interfaces/api-response.interface';
-import {
-  buildPaginationMeta,
-  PaginationQuery,
-  toPrismaPagination,
-} from '../../common/helpers/pagination';
 
 /**
  * Structured context captured whenever a BullMQ job fails terminally (i.e. the
@@ -45,27 +38,21 @@ const DLQ_EVENT_NAMES = [
 ];
 
 /**
- * Dead-letter queue (DLQ) ledger service.
+ * Dead-letter queue (DLQ) monitoring service.
  *
  * Subscribes to the BullMQ `failed` event on every named queue and captures
  * terminal job failures that workers gave up on (exhausted retries or
- * `UnrecoverableError`). Each failure is persisted to the append-only
- * `domain_events` DLQ ledger for audit and administrative inspection, and can
- * be safely re-driven via {@link requeue} or removed via {@link purge}.
- *
- * Replaying a webhook delivery is refused while another delivery of the same
- * event and subscription is already in flight, so an operator re-drive can
- * never race the automatic retry of the same delivery.
+ * `UnrecoverableError`). Each failure is:
+ *   - logged with full context (job id, data, stack trace, reason, attempts),
+ *   - persisted to the append-only `domain_events` DLQ ledger for audit and
+ *     administrative inspection,
+ *   - available for safe re-drive via {@link requeue}.
  *
  * This is a passive observer, not a worker: it opens read-only `Queue` and
  * `QueueEvents` connections (mirroring how `MetricsService` samples queue
  * depths), so it can never crash a consuming worker or change retry semantics.
- * Every handler is fault-tolerant — a persistence failure is logged and
- * swallowed, never surfaced into the event loop.
- *
- * Note: structured *logging* of job failures (including `stalled` events) is
- * owned by `QueueFailureListener` in `@queues/queue-failure-listener`; this
- * service owns the durable record and the operator actions.
+ * Every handler is fault-tolerant — a logging or persistence failure is logged
+ * and swallowed, never surfaced into the event loop.
  */
 @Injectable()
 export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
@@ -107,9 +94,9 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Handles one terminal job failure: loads the full job context and persists
-   * an immutable DLQ ledger entry. Never throws — a failure anywhere in the
-   * pipeline is logged and swallowed so the event loop stays healthy.
+   * Handles one terminal job failure: loads the full job context, logs it, and
+   * persists an immutable DLQ ledger entry. Never throws — a failure anywhere
+   * in the pipeline is logged and swallowed so the event loop stays healthy.
    */
   async handleFailed(queue: string, jobId: string, failedReason?: string): Promise<void> {
     const context: JobFailureContext = {
@@ -137,8 +124,8 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`DLQ could not load job ${queue}/${jobId}; the job record may have been cleaned up`);
       }
 
-      // Structured logging of the failure itself is owned by
-      // `QueueFailureListener`; this service only owns the durable record.
+      this.logFailure(context);
+
       const organizationId = this.extractOrganizationId(context.data);
       await this.persistLedgerEntry({ organizationId, context });
     } catch (error) {
@@ -161,8 +148,6 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
       throw new Error(`Cannot re-drive ${normalized}/${jobId}: job not found`);
     }
 
-    await this.assertNoWebhookDeliveryInFlight(normalized, job);
-
     const requeuedJobId = `dlq-retry-${jobId}-${Date.now()}`;
     await this.queueHandles.get(normalized)!.add(job.name ?? 'default', job.data, {
       jobId: requeuedJobId,
@@ -180,47 +165,6 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
     }).catch(() => undefined);
 
     return { queue: normalized, jobId, requeuedJobId };
-  }
-
-  /** BullMQ job states in which a job is already queued or executing. */
-  private static readonly IN_FLIGHT_STATES = new Set([
-    'waiting',
-    'active',
-    'delayed',
-    'prioritized',
-    'paused',
-    'waiting-children',
-  ]);
-
-  /**
-   * Refuses a webhook replay while a delivery of the same event and
-   * subscription is already waiting, delayed or running.
-   *
-   * A re-drive deliberately uses a new job id so the operator can retry the
-   * delivery, but that also means BullMQ's own id-based deduplication cannot
-   * catch a replay that races an in-flight retry of the same delivery. The
-   * deterministic delivery job id is therefore looked up explicitly.
-   *
-   * Only webhook jobs carry the `eventId`/`webhookId` pair; every other queue
-   * is re-driven exactly as before.
-   */
-  private async assertNoWebhookDeliveryInFlight(queue: QueueName, job: Job): Promise<void> {
-    if (queue !== Queues.Webhooks) return;
-    const data = (job.data ?? {}) as { eventId?: unknown; webhookId?: unknown };
-    if (typeof data.eventId !== 'string' || typeof data.webhookId !== 'string') return;
-
-    const handle = this.queueHandles.get(Queues.Webhooks);
-    if (!handle) return;
-
-    const inFlight = await handle.getJob(buildWebhookJobId(data.eventId, data.webhookId));
-    if (!inFlight || inFlight.id === job.id) return;
-
-    const state = await inFlight.getState();
-    if (DeadLetterService.IN_FLIGHT_STATES.has(state)) {
-      throw new ConflictException(
-        `Cannot re-drive ${queue}/${job.id}: a delivery for this event and subscription is already ${state}`,
-      );
-    }
   }
 
   /**
@@ -253,15 +197,13 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Lists DLQ events (terminal failures and re-drives) for an organization,
-   * optionally restricted to a single queue, newest first. Pagination is applied
-   * server-side with the shared offset/limit contract so large ledgers are never
-   * loaded into memory at once.
+   * optionally restricted to a single queue, newest first.
    */
-  async listForOrganization(
+  listForOrganization(
     organizationId: string,
-    queue: string | undefined,
-    query: PaginationQuery,
-  ): Promise<Paginated<Record<string, unknown>>> {
+    queue?: string,
+    take = 50,
+  ): Promise<Array<Record<string, unknown>>> {
     const where: Prisma.DomainEventWhereInput = {
       organizationId,
       name: { in: DLQ_EVENT_NAMES as string[] },
@@ -269,26 +211,12 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
     if (queue) {
       where.payload = { path: ['queue'], equals: this.normalizeQueue(queue) };
     }
-
-    // `domain_events` sorts by `occurredAt`, not the shared default `createdAt`.
-    const sort = query.sort === 'createdAt' ? 'occurredAt' : query.sort;
-    const { skip, take, orderBy } = toPrismaPagination({ ...query, sort }, ['occurredAt']);
-
-    const [items, total] = await Promise.all([
-      this.prisma.domainEvent.findMany({
-        where,
-        orderBy,
-        skip,
-        take,
-        select: { id: true, name: true, aggregateId: true, payload: true, occurredAt: true },
-      }),
-      this.prisma.domainEvent.count({ where }),
-    ]);
-
-    return new Paginated(
-      items as Array<Record<string, unknown>>,
-      buildPaginationMeta(total, query),
-    );
+    return this.prisma.domainEvent.findMany({
+      where,
+      orderBy: { occurredAt: 'desc' },
+      take: Math.min(Math.max(take, 1), 200),
+      select: { id: true, name: true, aggregateId: true, payload: true, occurredAt: true },
+    });
   }
 
   /** Resolves a job from the queue's handle, tolerating missing/stale records. */
@@ -296,6 +224,22 @@ export class DeadLetterService implements OnModuleInit, OnModuleDestroy {
     const handle = this.queueHandles.get(queue);
     if (!handle) return null;
     return handle.getJob(jobId);
+  }
+
+  private logFailure(context: JobFailureContext): void {
+    // One structured warning captures the full terminal-failure context so an
+    // operator can diagnose without digging into Redis raw keys.
+    this.logger.warn({
+      msg: `Dead-letter job captured`,
+      queue: context.queue,
+      jobId: context.jobId,
+      name: context.name,
+      attemptsMade: context.attemptsMade,
+      failedReason: context.failedReason,
+      stacktrace: context.stacktrace,
+      data: context.data,
+      failedAt: context.failedAt.toISOString(),
+    }, `DLQ captured ${context.queue}/${context.jobId} after ${context.attemptsMade} attempts`);
   }
 
   /** Writes the terminal failure to the append-only domain event ledger. */

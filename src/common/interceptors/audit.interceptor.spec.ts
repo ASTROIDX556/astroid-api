@@ -137,10 +137,10 @@ describe('AuditInterceptor', () => {
 
   it('should handle forwarded IP from x-forwarded-for header', async () => {
     const ctx = buildMockContext();
-    const req = (ctx.switchToHttp() as ReturnType<ExecutionContext['switchToHttp']>)[
-      'getRequest'
-    ]() as Record<string, unknown> & { headers: Record<string, string> };
-    req.headers['x-forwarded-for'] = '10.0.0.1, 10.0.0.2';
+    const req = (ctx.switchToHttp() as ReturnType<ExecutionContext['switchToHttp']>)
+      .getRequest() as ReturnType<ExecutionContext['switchToHttp']> extends { getRequest(): infer R } ? R : never;
+    (req as unknown as { headers: Record<string, unknown> }).headers['x-forwarded-for'] =
+      '10.0.0.1, 10.0.0.2';
 
     const next = buildCallHandler();
     await interceptor.intercept(ctx, next).toPromise();
@@ -150,10 +150,10 @@ describe('AuditInterceptor', () => {
     );
   });
 
-  it('should defer @AuditAction() routes to the StructuredAuditInterceptor', async () => {
+  it('should use the @AuditAction() name instead of METHOD /url when present', async () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key: unknown) => {
       if (key === IS_SKIP_AUDIT_KEY) return false;
-      if (key === AUDIT_ACTION_KEY) return { action: 'TRANSFER_FUNDS' };
+      if (key === AUDIT_ACTION_KEY) return 'TRANSFER_FUNDS';
       return undefined;
     });
 
@@ -162,7 +162,9 @@ describe('AuditInterceptor', () => {
 
     await interceptor.intercept(ctx, next).toPromise();
 
-    expect(auditService.record).not.toHaveBeenCalled();
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'TRANSFER_FUNDS' }),
+    );
   });
 
   it('should capture the request id from TraceContext (AsyncLocalStorage)', async () => {

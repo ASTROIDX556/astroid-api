@@ -2,24 +2,21 @@ import { Body, Controller, Get, Post } from '@nestjs/common';
 import {
   ApiOperation,
   ApiTags,
+  ApiBearerAuth,
+  ApiResponse,
   ApiBody,
 } from '@nestjs/swagger';
-import { ApiErrorResponses } from '../../common/decorators/api-error-responses.decorator';
-import { ApiEnvelope } from '../../common/decorators/api-envelope.decorator';
 import { z } from 'zod';
 import { AiService } from './ai.service';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { AiBriefingDto, ChatMessageDto, AiChatResponseDto, ChatRequestDto } from './ai.dto';
-import { ApiAuthenticated } from '../../common/decorators/api-authenticated.decorator';
 
 const chatSchema = z.object({ message: z.string().min(1).max(2000) });
 type ChatInput = z.infer<typeof chatSchema>;
 
 @ApiTags('ai')
-@ApiAuthenticated()
+@ApiBearerAuth('access-token')
 @Controller('ai')
-@ApiErrorResponses({ unauthorized: true, forbidden: true, tooManyRequests: true, serverError: true })
 export class AiController {
   constructor(private readonly aiService: AiService) {}
 
@@ -30,10 +27,9 @@ export class AiController {
       'Generates a comprehensive briefing summarizing key financial activities, ' +
       'agent performance, policy compliance, and risk alerts for the current day.',
   })
-  @ApiEnvelope(AiBriefingDto, {
-    description: 'Daily executive briefing with insights and recommendations',
-  })
-  @ApiErrorResponses({ unauthorized: true, tooManyRequests: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Daily executive briefing with insights and recommendations' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   getBriefing(@CurrentUser('organizationId') organizationId: string) {
     return this.aiService.getBriefing(organizationId);
   }
@@ -45,11 +41,8 @@ export class AiController {
       'Returns the initial conversation transcript for the AI assistant. ' +
       'This is used to bootstrap the assistant with context about the organization.',
   })
-  @ApiEnvelope(ChatMessageDto, {
-    isArray: true,
-    description: 'Seeded conversation transcript',
-  })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Seeded conversation transcript' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   getSeed() {
     return this.aiService.getSeed();
   }
@@ -62,14 +55,25 @@ export class AiController {
       'The assistant has access to the organization\'s financial data and can answer questions ' +
       'about transactions, policies, budgets, and agents.',
   })
-  @ApiBody({ type: ChatRequestDto })
-  @ApiEnvelope(AiChatResponseDto, { description: 'AI assistant response' })
-  @ApiErrorResponses({
-    validation: 'Validation error (empty or too long message)',
-    unauthorized: true,
-    tooManyRequests: true,
-    serverError: true,
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        message: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 2000,
+          example: 'What was our total spend this month?',
+          description: 'User message to the AI assistant',
+        },
+      },
+      required: ['message'],
+    },
   })
+  @ApiResponse({ status: 200, description: 'AI assistant response' })
+  @ApiResponse({ status: 400, description: 'Validation error (empty or too long message)' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async chat(@Body(new ZodValidationPipe(chatSchema)) body: ChatInput) {
     const reply = await this.aiService.chat(body.message);
     return { reply };

@@ -12,7 +12,7 @@ import { Request, Response } from 'express';
 import { AuditService } from '../../modules/audit/audit.service';
 import { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
 import { IS_SKIP_AUDIT_KEY } from '../decorators/skip-audit.decorator';
-import { AUDIT_ACTION_KEY, normalizeAuditAction } from '../decorators/audit-action.decorator';
+import { AUDIT_ACTION_KEY } from '../decorators/audit-action.decorator';
 import { TraceContext } from '../context/trace.context';
 import { sanitizeAuditPayload } from '../helpers/audit-sanitizer';
 
@@ -25,7 +25,7 @@ const EXCLUDED_META_KEYS = new Set(['password', 'token', 'authorization', 'x-api
 
 /**
  * NestJS interceptor that automatically persists an immutable audit-log record
- * for every request (POST, PUT, PATCH, DELETE).
+ * for every state-mutating HTTP request (POST, PUT, PATCH, DELETE).
  *
  * Captures:
  *   - IP address and user-agent
@@ -35,14 +35,11 @@ const EXCLUDED_META_KEYS = new Set(['password', 'token', 'authorization', 'x-api
  *   - The request's trace/correlation id, read from the `TraceContext`
  *     AsyncLocalStorage populated upstream by `AgentTraceInterceptor`
  *
- * Routes decorated with @SkipAudit() are excluded.
+ * The logged `action` defaults to `METHOD /url`, but a handler decorated
+ * with `@AuditAction('TRANSFER_FUNDS')` overrides it with a semantic name.
  *
- * Routes marked with `@AuditAction()` are owned by the
- * `StructuredAuditInterceptor`, which publishes the audit record on the
- * internal event bus instead of writing it inline. Skipping them here keeps
- * exactly one audit row per operation.
+ * Routes decorated with @SkipAudit() are excluded.
  */
-
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   private readonly logger = new Logger(AuditInterceptor.name);
@@ -53,22 +50,19 @@ export class AuditInterceptor implements NestInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const targets = [context.getHandler(), context.getClass()];
-
-    const skipAudit = this.reflector.getAllAndOverride<boolean>(IS_SKIP_AUDIT_KEY, targets);
+    const skipAudit = this.reflector.getAllAndOverride<boolean>(IS_SKIP_AUDIT_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
 
     if (skipAudit) {
       return next.handle();
     }
 
-    // Routes that declare a semantic audit action are audited through the
-    // event bus by the StructuredAuditInterceptor.
-    const structuredAction = normalizeAuditAction(
-      this.reflector.getAllAndOverride<unknown>(AUDIT_ACTION_KEY, targets),
-    );
-    if (structuredAction) {
-      return next.handle();
-    }
+    const customAction = this.reflector.getAllAndOverride<string | undefined>(AUDIT_ACTION_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
 
     const http = context.switchToHttp();
     const req = http.getRequest<Request & { user?: AuthenticatedUser }>();
@@ -88,35 +82,54 @@ export class AuditInterceptor implements NestInterceptor {
 
     const startTime = Date.now();
 
-    const recordLog = () => {
-      const durationMs = Date.now() - startTime;
-      const action = `${method} ${originalUrl}`;
-      this.persistAuditLog({
-        organizationId,
-        userId,
-        agentId,
-        action,
-        method,
-        url: originalUrl,
-        statusCode: res.statusCode,
-        ipAddress,
-        userAgent,
-        requestId,
-        body: sanitizedBody,
-        params: sanitizedParams,
-        query: sanitizedQuery,
-        durationMs,
-      }).catch((err) => {
+    return next.handle().pipe(
+      tap({
+        next: () => {
+          const durationMs = Date.now() - startTime;
+          this.persistAuditLog({
+            organizationId,
+            userId,
+            agentId,
+            action: customAction,
+            method,
+            url: originalUrl,
+            statusCode: res.statusCode,
+            ipAddress,
+            userAgent,
+            requestId,
+            body: sanitizedBody,
+            params: sanitizedParams,
+            query: sanitizedQuery,
+            durationMs,
+          }).catch((err) => {
             this.logger.error(
               `Failed to persist audit log for ${method} ${originalUrl}: ${(err as Error).message}`,
             );
           });
-    };
-
-    return next.handle().pipe(
-      tap({
-        next: () => recordLog(),
-        error: () => recordLog(),
+        },
+        error: () => {
+          const durationMs = Date.now() - startTime;
+          this.persistAuditLog({
+            organizationId,
+            userId,
+            agentId,
+            action: customAction,
+            method,
+            url: originalUrl,
+            statusCode: res.statusCode,
+            ipAddress,
+            userAgent,
+            requestId,
+            body: sanitizedBody,
+            params: sanitizedParams,
+            query: sanitizedQuery,
+            durationMs,
+          }).catch((err) => {
+            this.logger.error(
+              `Failed to persist audit log for ${method} ${originalUrl}: ${(err as Error).message}`,
+            );
+          });
+        },
       }),
     );
   }
@@ -156,7 +169,7 @@ export class AuditInterceptor implements NestInterceptor {
     organizationId: string | null;
     userId: string | null;
     agentId: string | null;
-    action: string;
+    action: string | undefined;
     method: string;
     url: string;
     statusCode: number;
@@ -175,7 +188,7 @@ export class AuditInterceptor implements NestInterceptor {
     await this.auditService.record({
       organizationId: data.organizationId,
       userId: data.userId,
-      action: data.action,
+      action: data.action ?? `${data.method} ${data.url}`,
       entity: 'http',
       entityId: null,
       newValue: {

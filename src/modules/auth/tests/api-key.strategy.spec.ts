@@ -19,7 +19,6 @@ describe('ApiKeyStrategy', () => {
     name: 'Test Key',
     prefix: 'ak_live_123456',
     permissions: ['transactions:write', 'policies:read'],
-    scopes: ['transactions:execute'],
     allowedIps: ['192.168.1.0/24'],
   };
 
@@ -41,13 +40,12 @@ describe('ApiKeyStrategy', () => {
       expect(result).toEqual({
         id: 'key-123',
         keyId: 'key-123',
-        apiKeyId: 'key-123',
         organizationId: 'org-456',
         createdById: 'user-789',
         name: 'Test Key',
         prefix: 'ak_live_123456',
         permissions: ['transactions:write', 'policies:read'],
-        scopes: ['transactions:execute'],
+        scopes: ['transactions:write', 'policies:read'],
         allowedIps: ['192.168.1.0/24'],
         isApiKey: true,
         role: UserRole.DEVELOPER,
@@ -61,14 +59,6 @@ describe('ApiKeyStrategy', () => {
       await expect(strategy.validate('ak_live_invalid')).rejects.toThrow(
         UnauthorizedException,
       );
-    });
-
-    it('rejects an expired previous key through the standard unauthorized path', async () => {
-      apiKeyService.verify.mockResolvedValue(null);
-
-      await expect(strategy.validate('ak_live_expired_previous')).rejects.toMatchObject({
-        code: 'UNAUTHORIZED',
-      });
     });
   });
 

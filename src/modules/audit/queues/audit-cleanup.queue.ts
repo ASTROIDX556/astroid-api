@@ -1,19 +1,13 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger, OnModuleDestroy } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { PrismaService } from '../../../database/prisma.service';
 import { Queues } from '../../../queues/queues.constants';
 import { ConfigService } from '@nestjs/config';
 
 @Processor(Queues.AuditCleanup)
-export class AuditCleanupQueue extends WorkerHost implements OnModuleDestroy {
+export class AuditCleanupQueue extends WorkerHost {
   private readonly logger = new Logger(AuditCleanupQueue.name);
-
-  async onModuleDestroy() {
-    if (this.worker) {
-      await this.worker.close();
-    }
-  }
 
   constructor(
     private readonly prisma: PrismaService,

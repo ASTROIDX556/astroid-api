@@ -3,7 +3,6 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { WebhookRepository } from './webhook.repository';
 import { WebhookDeliveryService } from './services/webhook-delivery.service';
 import { DomainEventEnvelope } from '../../events/domain-event.types';
-import { DOMAIN_EVENT_ENVELOPE } from '../../events/domain-event.types';
 import { WEBHOOK_EVENTS } from '../../events/event-names';
 
 /**
@@ -22,7 +21,7 @@ export class WebhookDispatcher {
     private readonly deliveryService: WebhookDeliveryService,
   ) {}
 
-  @OnEvent(DOMAIN_EVENT_ENVELOPE)
+  @OnEvent('**')
   async dispatch(envelope: DomainEventEnvelope): Promise<void> {
     if (!envelope?.organizationId) {
       return;
@@ -55,12 +54,15 @@ export class WebhookDispatcher {
             webhookId: webhook.id,
             organizationId: envelope.organizationId || '',
             url: webhook.url,
+            secret: webhook.secret,
             eventName: envelope.name,
             payload,
-            eventId: envelope.eventId ?? `${envelope.name}-${envelope.aggregateType}-${envelope.aggregateId ?? 'unknown'}-${envelope.occurredAt.getTime()}`,
+            eventId: `${envelope.aggregateType}-${envelope.aggregateId}-${envelope.occurredAt.getTime()}`,
           });
-        } catch {
-          this.logger.error(`Failed to queue webhook ${webhook.id} for '${envelope.name}'`);
+        } catch (error) {
+          this.logger.error(
+            `Failed to queue webhook ${webhook.id} for '${envelope.name}': ${(error as Error).message}`,
+          );
         }
       }),
     );

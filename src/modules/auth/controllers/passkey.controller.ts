@@ -2,11 +2,11 @@ import { Body, Controller, Delete, Get, Param, Post, Req } from '@nestjs/common'
 import {
   ApiOperation,
   ApiTags,
+  ApiBearerAuth,
+  ApiResponse,
   ApiParam,
   ApiBody,
 } from '@nestjs/swagger';
-import { ApiErrorResponses } from '../../../common/decorators/api-error-responses.decorator';
-import { ApiEnvelope } from '../../../common/decorators/api-envelope.decorator';
 import { Request } from 'express';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { ThrottleTierDecorator } from '../../../common/decorators/throttle-tier.decorator';
@@ -25,7 +25,6 @@ import {
   PasskeyAuthenticationResultDto,
 } from '../dto/passkey.dto';
 import { PasskeyService } from '../services/passkey.service';
-import { ApiAuthenticated } from '../../../common/decorators/api-authenticated.decorator';
 
 /**
  * WebAuthn passkey endpoints.
@@ -42,7 +41,6 @@ import { ApiAuthenticated } from '../../../common/decorators/api-authenticated.d
  */
 @ApiTags('auth')
 @Controller('auth/passkey')
-@ApiErrorResponses({ unauthorized: true, forbidden: true, tooManyRequests: true, serverError: true })
 export class PasskeyController {
   constructor(private readonly passkeyService: PasskeyService) {}
 
@@ -57,7 +55,7 @@ export class PasskeyController {
    * present to the authenticator. Stores the challenge for later verification.
    */
   @Post('register/options')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ThrottleTierDecorator('auth')
   @ApiOperation({
     summary: 'Generate WebAuthn registration options',
@@ -65,11 +63,13 @@ export class PasskeyController {
       'Returns a challenge and relying party configuration for the client ' +
       'to pass to navigator.credentials.create().',
   })
-  @ApiEnvelope(RegistrationOptionsDto, {
+  @ApiResponse({
     status: 201,
     description: 'Registration options generated successfully',
+    type: RegistrationOptionsDto,
   })
-  @ApiErrorResponses({ unauthorized: true, tooManyRequests: true, serverError: true })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async generateRegistrationOptions(
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<RegistrationOptionsDto> {
@@ -84,7 +84,7 @@ export class PasskeyController {
    * credential atomically.
    */
   @Post('register/verify')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ThrottleTierDecorator('auth')
   @ApiOperation({
     summary: 'Verify a WebAuthn registration challenge response',
@@ -93,16 +93,14 @@ export class PasskeyController {
       'persists the public key and credential ID, and invalidates the challenge.',
   })
   @ApiBody({ type: VerifyPasskeyRegistrationDto })
-  @ApiEnvelope(PasskeyCredentialDto, {
+  @ApiResponse({
     status: 201,
     description: 'Passkey credential created successfully',
+    type: PasskeyCredentialDto,
   })
-  @ApiErrorResponses({
-    validation: 'Invalid or expired registration challenge',
-    unauthorized: true,
-    tooManyRequests: true,
-    serverError: true,
-  })
+  @ApiResponse({ status: 400, description: 'Invalid or expired registration challenge' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   verifyRegistration(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(verifyPasskeyRegistrationSchema))
@@ -124,7 +122,7 @@ export class PasskeyController {
    * registered passkey. Returns the list of allowed credentials.
    */
   @Post('authenticate/options')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ThrottleTierDecorator('auth')
   @ApiOperation({
     summary: 'Generate WebAuthn authentication options',
@@ -132,11 +130,13 @@ export class PasskeyController {
       'Returns a challenge and allowed credentials for the client ' +
       'to pass to navigator.credentials.get().',
   })
-  @ApiEnvelope(AuthenticationOptionsDto, {
+  @ApiResponse({
     status: 201,
     description: 'Authentication options generated successfully',
+    type: AuthenticationOptionsDto,
   })
-  @ApiErrorResponses({ unauthorized: true, tooManyRequests: true, serverError: true })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async generateAuthenticationOptions(
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<AuthenticationOptionsDto> {
@@ -150,7 +150,7 @@ export class PasskeyController {
    * counter to prevent replay, and returns the authenticated user.
    */
   @Post('authenticate/verify')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ThrottleTierDecorator('auth')
   @ApiOperation({
     summary: 'Verify a WebAuthn authentication assertion',
@@ -159,15 +159,14 @@ export class PasskeyController {
       'updates the signature counter, and returns the authenticated user.',
   })
   @ApiBody({ type: VerifyPasskeyAuthenticationDto })
-  @ApiEnvelope(PasskeyAuthenticationResultDto, {
+  @ApiResponse({
+    status: 200,
     description: 'Authentication successful',
+    type: PasskeyAuthenticationResultDto,
   })
-  @ApiErrorResponses({
-    validation: 'Invalid or expired authentication challenge',
-    unauthorized: true,
-    tooManyRequests: true,
-    serverError: true,
-  })
+  @ApiResponse({ status: 400, description: 'Invalid or expired authentication challenge' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async verifyAuthentication(
     @Body(new ZodValidationPipe(verifyPasskeyAuthenticationSchema))
     body: VerifyPasskeyAuthenticationInput,
@@ -185,16 +184,17 @@ export class PasskeyController {
    * Lists all registered passkey credentials for the authenticated user.
    */
   @Get('credentials')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'List registered passkey credentials',
     description: 'Returns all passkey credentials for the authenticated user.',
   })
-  @ApiEnvelope(PasskeyCredentialDto, {
-    isArray: true,
+  @ApiResponse({
+    status: 200,
     description: 'List of registered passkey credentials',
+    type: [PasskeyCredentialDto],
   })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   listCredentials(@CurrentUser() user: AuthenticatedUser) {
     return this.passkeyService.listCredentials(user.id);
   }
@@ -205,7 +205,7 @@ export class PasskeyController {
    * Revokes (deletes) a specific passkey credential.
    */
   @Delete('credentials/:credentialId')
-  @ApiAuthenticated()
+  @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Revoke a passkey credential',
     description: 'Deletes a registered passkey credential by its ID.',
@@ -215,8 +215,9 @@ export class PasskeyController {
     description: 'The unique identifier of the passkey credential to revoke',
     example: 'cred_018f...',
   })
-  @ApiEnvelope(PasskeyCredentialDto, { description: 'Credential revoked successfully' })
-  @ApiErrorResponses({ unauthorized: true, notFound: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Credential revoked successfully' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 404, description: 'Credential not found' })
   revokeCredential(
     @CurrentUser() user: AuthenticatedUser,
     @Param('credentialId') credentialId: string,
