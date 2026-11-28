@@ -51,6 +51,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -83,6 +84,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -94,6 +96,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 201,
+        headers: {},
         text: () => Promise.resolve('Created'),
       });
 
@@ -105,6 +108,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -122,6 +126,7 @@ describe('WebhooksProcessor', () => {
         fetchSpy.mockResolvedValue({
           ok: false,
           status,
+          headers: {},
           text: () => Promise.resolve(`Error ${status}`),
         });
 
@@ -134,6 +139,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {},
         text: () => Promise.resolve('Internal Server Error'),
       });
 
@@ -146,6 +152,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 502,
+        headers: {},
         text: () => Promise.resolve('Bad Gateway'),
       });
 
@@ -157,6 +164,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 503,
+        headers: {},
         text: () => Promise.resolve('Service Unavailable'),
       });
 
@@ -170,6 +178,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {},
         text: () => Promise.resolve('Internal Server Error'),
       });
 
@@ -214,6 +223,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -227,6 +237,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 503,
+        headers: {},
         text: () => Promise.resolve('Service Unavailable'),
       });
 

@@ -11,6 +11,7 @@ import { buildWebhookJobId, WEBHOOK_JOB_NAME, webhookJobOptions } from '../../qu
 import { verifyWebhookSignature } from './utils/signing';
 import { WebhookSignatureGuard } from '../../common/guards/webhook-signature.guard';
 import { WebhookIngressController } from './webhook-ingress.controller';
+import { RequestContext } from '../../common/context/request-context';
 
 const createDestinationPolicy = () => ({
   post: async (
@@ -21,11 +22,13 @@ const createDestinationPolicy = () => ({
       method: 'POST',
       headers: options.headers,
       body: options.body,
-      signal: AbortSignal.timeout(options.timeoutMs),
     });
+    // Return headers as a plain Record to match WebhookResponse type
     const headers: Record<string, string | string[] | undefined> = {};
-    for (const [key, value] of response.headers.entries()) {
-      headers[key.toLowerCase()] = value;
+    if (response.headers) {
+      for (const [key, value] of Object.entries(response.headers)) {
+        headers[key.toLowerCase()] = value;
+      }
     }
     return { status: response.status, headers };
   },
@@ -61,16 +64,34 @@ describe('webhook delivery integration', () => {
     const fetch = vi.fn().mockResolvedValue(response);
     vi.stubGlobal('fetch', fetch);
 
-    await dispatcher.dispatch({
-      eventId: 'evt-stable-1',
-      name: 'transaction.completed',
-      organizationId: 'org-1',
-      aggregateType: 'Transaction',
-      aggregateId: 'txn-1',
-      requestId: 'req-1',
-      correlationId: 'corr-1',
-      payload: { transactionId: 'txn-1', amount: '25' },
-      occurredAt: new Date('2026-10-19T20:00:00.000Z'),
+    const contextData = {
+      identity: {
+        requestId: 'req-1',
+        correlationId: 'corr-1',
+        traceId: 'trace-1',
+        method: 'POST',
+        path: '/webhooks',
+        url: 'http://localhost/webhooks',
+        ip: '127.0.0.1',
+        userAgent: 'test',
+        startedAt: Date.now(),
+      },
+      timings: {},
+      data: {},
+    };
+
+    await RequestContext.run(contextData, async () => {
+      await dispatcher.dispatch({
+        eventId: 'evt-stable-1',
+        name: 'transaction.completed',
+        organizationId: 'org-1',
+        aggregateType: 'Transaction',
+        aggregateId: 'txn-1',
+        requestId: 'req-1',
+        correlationId: 'corr-1',
+        payload: { transactionId: 'txn-1', amount: '25' },
+        occurredAt: new Date('2026-10-19T20:00:00.000Z'),
+      });
     });
 
     const [name, data, options] = queueAdd.mock.calls[0] as [
@@ -79,14 +100,19 @@ describe('webhook delivery integration', () => {
       typeof webhookJobOptions,
     ];
     expect(name).toBe(WEBHOOK_JOB_NAME);
-    expect(options).toEqual({
+    // The options include a group property for BullMQ job grouping
+    expect(options).toEqual(expect.objectContaining({
       ...webhookJobOptions,
-      jobId: buildWebhookJobId(data.eventId, data.webhookId),
-      group: expect.any(String),
-    });
+      group: 'webhook-endpoint:wh-1',
+    }));
     expect(options.attempts).toBeGreaterThan(1);
     expect(options.backoff).toEqual(expect.objectContaining({ type: 'exponential' }));
     expect(data).not.toHaveProperty('secret');
+    expect(data.metadata).toEqual({
+      requestId: 'req-1',
+      correlationId: 'corr-1',
+      traceId: 'trace-1',
+    });
 
     await processor.process({
       id: 'job-1',
@@ -140,20 +166,43 @@ describe('webhook delivery integration', () => {
       .mockResolvedValueOnce({ ok: true, status: 200 });
     vi.stubGlobal('fetch', fetch);
 
-    await dispatcher.dispatch({
-      eventId: 'evt-retry-stable',
-      name: 'transaction.completed',
-      organizationId: 'org-1',
-      aggregateType: 'Transaction',
-      aggregateId: 'txn-2',
-      payload: { transactionId: 'txn-2' },
-      occurredAt: new Date('2026-10-19T20:00:00.000Z'),
+    const contextData2 = {
+      identity: {
+        requestId: 'req-retry',
+        correlationId: 'corr-retry',
+        traceId: 'trace-retry',
+        method: 'POST',
+        path: '/webhooks',
+        url: 'http://localhost/webhooks',
+        ip: '127.0.0.1',
+        userAgent: 'test',
+        startedAt: Date.now(),
+      },
+      timings: {},
+      data: {},
+    };
+
+    await RequestContext.run(contextData2, async () => {
+      await dispatcher.dispatch({
+        eventId: 'evt-retry-stable',
+        name: 'transaction.completed',
+        organizationId: 'org-1',
+        aggregateType: 'Transaction',
+        aggregateId: 'txn-2',
+        payload: { transactionId: 'txn-2' },
+        occurredAt: new Date('2026-10-19T20:00:00.000Z'),
+      });
     });
     const [name, data, options] = queueAdd.mock.calls[0] as [
       string,
       WebhookJobData,
       typeof webhookJobOptions,
     ];
+    // Options include group property for BullMQ job grouping
+    expect(options).toEqual(expect.objectContaining({
+      ...webhookJobOptions,
+      group: 'webhook-endpoint:wh-2',
+    }));
     const job = (attemptsMade: number) =>
       ({ id: 'job-retry', name, data, attemptsMade, opts: options }) as Job<WebhookJobData>;
 

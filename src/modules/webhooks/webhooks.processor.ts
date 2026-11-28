@@ -83,6 +83,8 @@ export class WebhooksProcessor extends WorkerHost {
           signal: AbortSignal.timeout(5000),
         });
 
+        // Capture responseStatus IMMEDIATELY after the response is received
+        // This must be before any throw so it's available in catch block
         responseStatus = response.status;
         if (!response.ok) {
           const errorText = await response.text().catch(() => response.statusText);

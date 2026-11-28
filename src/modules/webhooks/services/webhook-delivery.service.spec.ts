@@ -7,6 +7,22 @@ describe('WebhookDeliveryService', () => {
   let service: WebhookDeliveryService;
   let mockQueue: Queue<WebhookJobData>;
 
+  const contextData = {
+    identity: {
+      requestId: '01557f94-416d-4ff3-9772-50b444cefdcf',
+      correlationId: '01557f94-416d-4ff3-9772-50b444cefdcf',
+      traceId: '01557f94-416d-4ff3-9772-50b444cefdcf',
+      method: 'POST',
+      path: '/webhooks',
+      url: 'http://localhost/webhooks',
+      ip: '127.0.0.1',
+      userAgent: 'test',
+      startedAt: Date.now(),
+    },
+    timings: {},
+    data: {},
+  };
+
   beforeEach(() => {
     mockQueue = {
       add: vi.fn().mockResolvedValue({ id: 'job-1' }),
@@ -27,7 +43,9 @@ describe('WebhookDeliveryService', () => {
 
   it('queues a webhook delivery job with correct configuration', async () => {
     const jobData = createJobData();
-    await service.queueDelivery(jobData);
+    await RequestContext.run(contextData, async () => {
+      await service.queueDelivery(jobData);
+    });
 
     expect(mockQueue.add).toHaveBeenCalledWith(
       'webhook-delivery',
