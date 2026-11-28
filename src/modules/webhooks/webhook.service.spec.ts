@@ -216,7 +216,7 @@ describe('Webhook signing & delivery', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 302,
-        headers: { get: () => 'http://127.0.0.1/' },
+        headers: new Headers({ location: 'http://127.0.0.1/' }),
       });
       const job = {
         id: 'job-1',
