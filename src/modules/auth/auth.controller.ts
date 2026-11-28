@@ -2,11 +2,10 @@ import { Body, Controller, Get, Post, Req } from '@nestjs/common';
 import {
   ApiOperation,
   ApiTags,
+  ApiBearerAuth,
+  ApiResponse,
   ApiBody,
 } from '@nestjs/swagger';
-import { ApiErrorResponses } from '../../common/decorators/api-error-responses.decorator';
-import { SensitiveRateLimit } from '../../common/decorators/sensitive-rate-limit.decorator';
-import { ApiEnvelope } from '../../common/decorators/api-envelope.decorator';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
 import {
@@ -20,9 +19,6 @@ import {
   refreshSchema,
   RefreshInput,
   TokenPairDto,
-  AuthResultDto,
-  CurrentUserDto,
-  LogoutResultDto,
 } from './auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -30,11 +26,9 @@ import { ThrottleTierDecorator } from '../../common/decorators/throttle-tier.dec
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { UnauthorizedException } from '../../common/exceptions/domain.exception';
-import { ApiAuthenticated } from '../../common/decorators/api-authenticated.decorator';
 
 @ApiTags('auth')
 @Controller('auth')
-@ApiErrorResponses({ tooManyRequests: true, serverError: true })
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
@@ -51,16 +45,14 @@ export class AuthController {
       'Creates a new organization with the caller as the owner. Returns a JWT token pair.',
   })
   @ApiBody({ type: RegisterDto })
-  @ApiEnvelope(AuthResultDto, {
+  @ApiResponse({
     status: 201,
     description: 'Organization and owner created successfully',
+    type: TokenPairDto,
   })
-  @ApiErrorResponses({
-    validation: 'Validation error (missing or invalid fields)',
-    conflict: 'Email address already registered',
-    tooManyRequests: true,
-    serverError: true,
-  })
+  @ApiResponse({ status: 400, description: 'Validation error (missing or invalid fields)' })
+  @ApiResponse({ status: 409, description: 'Email address already registered' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   register(
     @Body(new ZodValidationPipe(registerSchema)) body: RegisterInput,
     @Req() req: Request,
@@ -71,20 +63,18 @@ export class AuthController {
   @Public()
   @Post('login')
   @ThrottleTierDecorator('auth')
-  @SensitiveRateLimit('login')
   @ApiOperation({
     summary: 'Authenticate with email and password',
     description: 'Validates credentials and returns a JWT access/refresh token pair.',
   })
   @ApiBody({ type: LoginDto })
-  @ApiEnvelope(AuthResultDto, { description: 'Authenticated successfully' })
-  @ApiErrorResponses({
-    validation: true,
-    unauthorized: 'Invalid email or password',
-    tooManyRequests: true,
-    serverError: true,
-    serviceUnavailable: 'Rate limiting is unavailable, so the endpoint refuses requests (fails closed)',
+  @ApiResponse({
+    status: 200,
+    description: 'Authenticated successfully',
+    type: TokenPairDto,
   })
+  @ApiResponse({ status: 401, description: 'Invalid email or password' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   login(
     @Body(new ZodValidationPipe(loginSchema)) body: LoginInput,
     @Req() req: Request,
@@ -95,21 +85,19 @@ export class AuthController {
   @Public()
   @Post('refresh')
   @ThrottleTierDecorator('auth')
-  @SensitiveRateLimit('refresh')
   @ApiOperation({
     summary: 'Rotate an access/refresh token pair',
     description:
       'Exchanges a valid refresh token for a new access/refresh token pair. The old refresh token is invalidated.',
   })
   @ApiBody({ type: RefreshDto })
-  @ApiEnvelope(TokenPairDto, { description: 'Token pair rotated successfully' })
-  @ApiErrorResponses({
-    validation: true,
-    unauthorized: 'Invalid or expired refresh token',
-    tooManyRequests: true,
-    serverError: true,
-    serviceUnavailable: 'Rate limiting is unavailable, so the endpoint refuses requests (fails closed)',
+  @ApiResponse({
+    status: 200,
+    description: 'Token pair rotated successfully',
+    type: TokenPairDto,
   })
+  @ApiResponse({ status: 401, description: 'Invalid or expired refresh token' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   refresh(@Body(new ZodValidationPipe(refreshSchema)) body: RefreshInput) {
     return this.authService.refresh(body.refreshToken);
   }
@@ -119,17 +107,14 @@ export class AuthController {
   // ────────────────────────────────────────────
 
   @Post('logout')
-  @ApiAuthenticated()
-  @ApiErrorResponses({ unauthorized: true, forbidden: true })
+  @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Revoke the current session',
     description: 'Invalidates the JWT session so the access/refresh token pair can no longer be used.',
   })
-  @ApiEnvelope(LogoutResultDto, { description: 'Session revoked' })
-  @ApiErrorResponses({
-    unauthorized: 'Not authenticated or no active session on this token',
-    serverError: true,
-  })
+  @ApiResponse({ status: 200, description: 'Session revoked' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 401, description: 'No active session on this token' })
   logout(@CurrentUser() user: AuthenticatedUser) {
     if (!user.sessionId) {
       throw new UnauthorizedException('No active session on this token');
@@ -138,27 +123,31 @@ export class AuthController {
   }
 
   @Get('me')
-  @ApiAuthenticated()
-  @ApiErrorResponses({ unauthorized: true, forbidden: true })
+  @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Get the current authenticated user',
     description: 'Returns the profile and organization details of the authenticated user.',
   })
-  @ApiEnvelope(CurrentUserDto, { description: 'Current user profile' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({
+    status: 200,
+    description: 'Current user profile',
+  })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   me(@CurrentUser() user: AuthenticatedUser) {
     return this.authService.me(user);
   }
 
   @Get('session')
-  @ApiAuthenticated()
-  @ApiErrorResponses({ unauthorized: true, forbidden: true })
+  @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Get the current session principal',
     description: 'PRD alias of GET /auth/me — resolves the authenticated user.',
   })
-  @ApiEnvelope(CurrentUserDto, { description: 'Current session principal' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({
+    status: 200,
+    description: 'Current session principal',
+  })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   session(@CurrentUser() user: AuthenticatedUser) {
     return this.authService.me(user);
   }

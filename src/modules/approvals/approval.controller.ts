@@ -1,11 +1,12 @@
-import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import {
   ApiOperation,
   ApiTags,
+  ApiBearerAuth,
+  ApiResponse,
   ApiParam,
   ApiBody,
   ApiQuery,
-  ApiHeader,
 } from '@nestjs/swagger';
 import { ApprovalDecision, UserRole } from '@prisma/client';
 import { ApprovalService } from './approval.service';
@@ -16,7 +17,6 @@ import {
   decisionCommentSchema,
   DecisionCommentInput,
   DecisionCommentDto,
-  ProposalResponseDto,
 } from './approval.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -24,17 +24,10 @@ import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PaginationQuery, paginationQuerySchema } from '../../common/helpers/pagination';
-import { ApiPaginationQuery } from '../../common/decorators/api-pagination-query.decorator';
-import { ApiEnvelope, ApiPaginatedEnvelope } from '../../common/decorators/api-envelope.decorator';
-import { ApiErrorResponses } from '../../common/decorators/api-error-responses.decorator';
-import { IDEMPOTENCY_KEY_HEADER } from '../../common/constants/headers';
-import { parseIdempotencyKey } from '../transactions/transaction.dto';
-import { ApiAuthenticated } from '../../common/decorators/api-authenticated.decorator';
 
 @ApiTags('approvals')
-@ApiAuthenticated()
+@ApiBearerAuth('access-token')
 @Controller('proposals')
-@ApiErrorResponses({ unauthorized: true, forbidden: true, tooManyRequests: true, serverError: true })
 export class ApprovalController {
   constructor(private readonly approvalService: ApprovalService) {}
 
@@ -45,10 +38,11 @@ export class ApprovalController {
       'Returns a paginated list of approval proposals for the current organization. ' +
       'Supports filtering by status.',
   })
-  @ApiPaginationQuery()
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (default: 20)' })
   @ApiQuery({ name: 'status', required: false, enum: ['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED'], description: 'Filter by proposal status' })
-  @ApiPaginatedEnvelope(ProposalResponseDto, { description: 'Paginated list of proposals' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Paginated list of proposals' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   list(
     @CurrentUser('organizationId') organizationId: string,
     @Query(new ZodValidationPipe(paginationQuerySchema)) query: PaginationQuery,
@@ -63,8 +57,9 @@ export class ApprovalController {
       'Returns full details of a proposal including all approval/rejection decisions.',
   })
   @ApiParam({ name: 'id', description: 'Proposal UUID', example: '018f0a1b-...' })
-  @ApiEnvelope(ProposalResponseDto, { description: 'Proposal details with approvals' })
-  @ApiErrorResponses({ unauthorized: true, notFound: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Proposal details with approvals' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 404, description: 'Proposal not found' })
   findOne(@CurrentUser('organizationId') organizationId: string, @Param('id') id: string) {
     return this.approvalService.getOrThrow(organizationId, id);
   }
@@ -80,36 +75,18 @@ export class ApprovalController {
   })
   @ApiParam({ name: 'id', description: 'Proposal UUID', example: '018f0a1b-...' })
   @ApiBody({ type: DecideProposalDto })
-  @ApiHeader({
-    name: 'Idempotency-Key',
-    required: false,
-    description: 'Optional key for replay-safe approval decisions (1-128 allowed ASCII characters).',
-  })
-  @ApiEnvelope(ProposalResponseDto, {
-    description: 'Decision recorded (transaction may execute automatically)',
-  })
-  @ApiErrorResponses({
-    validation: true,
-    unauthorized: true,
-    forbidden: true,
-    notFound: true,
-    conflict: 'Proposal already decided or expired',
-    serverError: true,
-  })
+  @ApiResponse({ status: 200, description: 'Decision recorded (transaction may execute automatically)' })
+  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Proposal not found' })
+  @ApiResponse({ status: 409, description: 'Proposal already decided or expired' })
   decide(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(decideProposalSchema)) body: DecideProposalInput,
-    @Headers(IDEMPOTENCY_KEY_HEADER) rawIdempotencyKey?: string,
   ) {
-    const key = parseIdempotencyKey(rawIdempotencyKey);
-    return this.approvalService.decide(
-      user.organizationId,
-      user.id,
-      id,
-      body,
-      key ? { principalId: user.id, key } : undefined,
-    );
+    return this.approvalService.decide(user.organizationId, user.id, id, body);
   }
 
   @Post(':id/approve')
@@ -123,39 +100,20 @@ export class ApprovalController {
   })
   @ApiParam({ name: 'id', description: 'Proposal UUID', example: '018f0a1b-...' })
   @ApiBody({ type: DecisionCommentDto })
-  @ApiHeader({
-    name: 'Idempotency-Key',
-    required: false,
-    description: 'Optional key for replay-safe approval decisions (1-128 allowed ASCII characters).',
-  })
-  @ApiEnvelope(ProposalResponseDto, {
-    description: 'Approval recorded (transaction may execute automatically)',
-  })
-  @ApiErrorResponses({
-    validation: 'Malformed comment or Idempotency-Key header',
-    unauthorized: true,
-    forbidden: true,
-    notFound: true,
-    conflict: 'Proposal already decided or expired',
-    serverError: true,
-  })
+  @ApiResponse({ status: 200, description: 'Approval recorded (transaction may execute automatically)' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Proposal not found' })
+  @ApiResponse({ status: 409, description: 'Proposal already decided or expired' })
   approve(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(decisionCommentSchema)) body: DecisionCommentInput,
-    @Headers(IDEMPOTENCY_KEY_HEADER) rawIdempotencyKey?: string,
   ) {
-    const key = parseIdempotencyKey(rawIdempotencyKey);
-    return this.approvalService.decide(
-      user.organizationId,
-      user.id,
-      id,
-      {
-        decision: ApprovalDecision.APPROVED,
-        comment: body.comment,
-      },
-      key ? { principalId: user.id, key } : undefined,
-    );
+    return this.approvalService.decide(user.organizationId, user.id, id, {
+      decision: ApprovalDecision.APPROVED,
+      comment: body.comment,
+    });
   }
 
   @Post(':id/reject')
@@ -168,36 +126,19 @@ export class ApprovalController {
   })
   @ApiParam({ name: 'id', description: 'Proposal UUID', example: '018f0a1b-...' })
   @ApiBody({ type: DecisionCommentDto })
-  @ApiHeader({
-    name: 'Idempotency-Key',
-    required: false,
-    description: 'Optional key for replay-safe approval decisions (1-128 allowed ASCII characters).',
-  })
-  @ApiEnvelope(ProposalResponseDto, { description: 'Rejection recorded (transaction cancelled)' })
-  @ApiErrorResponses({
-    validation: 'Malformed comment or Idempotency-Key header',
-    unauthorized: true,
-    forbidden: true,
-    notFound: true,
-    conflict: 'Proposal already decided or expired',
-    serverError: true,
-  })
+  @ApiResponse({ status: 200, description: 'Rejection recorded (transaction cancelled)' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
+  @ApiResponse({ status: 404, description: 'Proposal not found' })
+  @ApiResponse({ status: 409, description: 'Proposal already decided or expired' })
   reject(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(decisionCommentSchema)) body: DecisionCommentInput,
-    @Headers(IDEMPOTENCY_KEY_HEADER) rawIdempotencyKey?: string,
   ) {
-    const key = parseIdempotencyKey(rawIdempotencyKey);
-    return this.approvalService.decide(
-      user.organizationId,
-      user.id,
-      id,
-      {
-        decision: ApprovalDecision.REJECTED,
-        comment: body.comment,
-      },
-      key ? { principalId: user.id, key } : undefined,
-    );
+    return this.approvalService.decide(user.organizationId, user.id, id, {
+      decision: ApprovalDecision.REJECTED,
+      comment: body.comment,
+    });
   }
 }

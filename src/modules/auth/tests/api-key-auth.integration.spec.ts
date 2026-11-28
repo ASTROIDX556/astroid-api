@@ -15,7 +15,6 @@ import { sha256 } from '../../../utils/crypto.util';
 import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from '../jwt.strategy';
 import { TokenBlacklistService } from '../services/token-blacklist.service';
-import { TokenVerificationCacheService } from '../services/token-verification-cache.service';
 
 @Controller('test-resource')
 @UseGuards(JwtAuthGuard, ScopesGuard)
@@ -26,7 +25,7 @@ class TestProtectedController {
   }
 
   @Post('transactions')
-  @RequireScopes('transactions:execute')
+  @RequireScopes('transactions:write')
   createTransaction(@CurrentUser() user: AuthenticatedUser) {
     return { status: 'created', keyId: user.apiKeyId ?? user.id };
   }
@@ -53,16 +52,12 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
     const mockBlacklist = {
       isAccessTokenRevoked: vi.fn().mockResolvedValue(false),
     };
-    const mockVerificationCache = {
-      resolveSessionRevocation: vi.fn().mockResolvedValue({ revoked: false, verifiedAt: Date.now() }),
-    };
 
     app = await Test.createTestingModule({
       imports: [PassportModule.register({ defaultStrategy: 'jwt' })],
       controllers: [TestProtectedController],
       providers: [
         { provide: ConfigService, useValue: mockConfig },
-        { provide: TokenVerificationCacheService, useValue: mockVerificationCache },
         { provide: TokenBlacklistService, useValue: mockBlacklist },
         JwtStrategy,
         ApiKeyStrategy,
@@ -136,8 +131,7 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
       name: 'Write Key',
       prefix: 'ak_live_validk',
       hashedKey: sha256(validKey),
-      permissions: [],
-      scopes: ['transactions:execute'],
+      permissions: ['transactions:write'],
       allowedIps: [],
     });
 
@@ -151,15 +145,14 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
     expect(canScope).toBe(true);
   });
 
-  it('denies access to scoped route when API key has an invalid wildcard scope', async () => {
+  it('allows access to scoped route when API key has wildcard scope', async () => {
     apiKeyService.verify.mockResolvedValue({
       id: 'key-102',
       organizationId: orgId,
       name: 'Wildcard Key',
       prefix: 'ak_live_validk',
       hashedKey: sha256(validKey),
-      permissions: [],
-      scopes: ['transactions:*'],
+      permissions: ['transactions:*'],
       allowedIps: [],
     });
 
@@ -167,7 +160,8 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
     const context = createExecutionContext({ 'x-api-key': validKey }, handler);
 
     await jwtAuthGuard.canActivate(context);
-    expect(() => scopesGuard.canActivate(context)).toThrow(/Insufficient API key permissions/);
+    const canScope = scopesGuard.canActivate(context);
+    expect(canScope).toBe(true);
   });
 
   it('denies access with 403 Forbidden when API key is missing required scope', async () => {
@@ -177,8 +171,7 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
       name: 'Read Only Key',
       prefix: 'ak_live_validk',
       hashedKey: sha256(validKey),
-      permissions: ['admin'],
-      scopes: ['read'],
+      permissions: ['transactions:read', 'policies:read'],
       allowedIps: [],
     });
 
@@ -187,7 +180,7 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
 
     await jwtAuthGuard.canActivate(context);
     expect(() => scopesGuard.canActivate(context)).toThrowError(
-      /Insufficient API key permissions.*transactions:execute/,
+      /Insufficient API key permissions.*transactions:write/,
     );
   });
 
@@ -216,7 +209,7 @@ describe('API Key Authentication with Scoped Permissions (Integration)', () => {
 
     await expect(apiKeyAuthGuard.canActivate(context)).resolves.toBe(true);
     expect(() => scopesGuard.canActivate(context)).toThrowError(
-      /Insufficient API key permissions.*transactions:execute/,
+      /Insufficient API key permissions.*transactions:write/,
     );
   });
 });

@@ -2,31 +2,21 @@ import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import {
   ApiOperation,
   ApiTags,
+  ApiBearerAuth,
+  ApiResponse,
   ApiBody,
   ApiQuery,
 } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
-import {
-  markReadSchema,
-  MarkReadInput,
-  MarkReadDto,
-  MarkedReadDto,
-  NotificationResponseDto,
-  UnreadCountDto,
-} from './notification.dto';
+import { markReadSchema, MarkReadInput, MarkReadDto } from './notification.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PaginationQuery, paginationQuerySchema } from '../../common/helpers/pagination';
-import { ApiPaginationQuery } from '../../common/decorators/api-pagination-query.decorator';
-import { ApiEnvelope, ApiPaginatedEnvelope } from '../../common/decorators/api-envelope.decorator';
-import { ApiErrorResponses } from '../../common/decorators/api-error-responses.decorator';
-import { ApiAuthenticated } from '../../common/decorators/api-authenticated.decorator';
 
 @ApiTags('notifications')
-@ApiAuthenticated()
+@ApiBearerAuth('access-token')
 @Controller('notifications')
-@ApiErrorResponses({ unauthorized: true, forbidden: true, tooManyRequests: true, serverError: true })
 export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}
 
@@ -37,10 +27,11 @@ export class NotificationController {
       'Returns a paginated list of notifications for the authenticated user. ' +
       'Supports filtering by read status.',
   })
-  @ApiPaginationQuery()
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (default: 20)' })
   @ApiQuery({ name: 'unread', required: false, type: Boolean, description: 'Filter by unread status' })
-  @ApiPaginatedEnvelope(NotificationResponseDto, { description: 'Paginated list of notifications' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Paginated list of notifications' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   list(
     @CurrentUser() user: AuthenticatedUser,
     @Query(new ZodValidationPipe(paginationQuerySchema)) query: PaginationQuery,
@@ -53,8 +44,8 @@ export class NotificationController {
     summary: 'Count unread notifications',
     description: 'Returns the count of unread notifications for the authenticated user.',
   })
-  @ApiEnvelope(UnreadCountDto, { description: 'Unread notification count' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'Unread notification count' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   unreadCount(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationService.unreadCount(user.organizationId, user.id);
   }
@@ -65,12 +56,9 @@ export class NotificationController {
     description: 'Marks the specified notification IDs as read for the authenticated user.',
   })
   @ApiBody({ type: MarkReadDto })
-  @ApiEnvelope(MarkedReadDto, { description: 'Notifications marked as read' })
-  @ApiErrorResponses({
-    validation: 'Validation error (invalid notification IDs)',
-    unauthorized: true,
-    serverError: true,
-  })
+  @ApiResponse({ status: 200, description: 'Notifications marked as read' })
+  @ApiResponse({ status: 400, description: 'Validation error (invalid notification IDs)' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   markRead(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(markReadSchema)) body: MarkReadInput,
@@ -83,8 +71,8 @@ export class NotificationController {
     summary: 'Mark all notifications as read',
     description: 'Marks all unread notifications as read for the authenticated user.',
   })
-  @ApiEnvelope(MarkedReadDto, { description: 'All notifications marked as read' })
-  @ApiErrorResponses({ unauthorized: true, serverError: true })
+  @ApiResponse({ status: 200, description: 'All notifications marked as read' })
+  @ApiResponse({ status: 401, description: 'Not authenticated' })
   markAllRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationService.markAllRead(user.organizationId, user.id);
   }

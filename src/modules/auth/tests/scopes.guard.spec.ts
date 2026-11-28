@@ -16,13 +16,13 @@ describe('ScopesGuard & matchScope', () => {
   describe('@RequiredScopes and @RequireScopes decorator', () => {
     it('sets metadata properly using @RequiredScopes and @RequireScopes', () => {
       class TestController {
-        @RequiredScopes('transactions:execute', 'webhooks:manage')
+        @RequiredScopes('transactions:write', 'wallets:read')
         createTransaction() {}
 
-        @RequireScopes('write')
+        @RequireScopes('wallets:write')
         updateWallet() {}
 
-        @Scopes('read')
+        @Scopes('policies:read')
         getPolicy() {}
       }
 
@@ -42,22 +42,29 @@ describe('ScopesGuard & matchScope', () => {
         instance.getPolicy,
       );
 
-      expect(scopesFromRequired).toEqual(['transactions:execute', 'webhooks:manage']);
-      expect(scopesFromRequire).toEqual(['write']);
-      expect(scopesFromScopes).toEqual(['read']);
+      expect(scopesFromRequired).toEqual(['transactions:write', 'wallets:read']);
+      expect(scopesFromRequire).toEqual(['wallets:write']);
+      expect(scopesFromScopes).toEqual(['policies:read']);
     });
   });
   describe('matchScope helper', () => {
     it('matches exact scope', () => {
-      expect(matchScope('transactions:execute', 'transactions:execute')).toBe(true);
-      expect(matchScope('read', 'read')).toBe(true);
-      expect(matchScope('transactions:execute', 'read')).toBe(false);
+      expect(matchScope('transactions:write', 'transactions:write')).toBe(true);
+      expect(matchScope('policies:read', 'policies:read')).toBe(true);
+      expect(matchScope('transactions:write', 'transactions:read')).toBe(false);
     });
 
-    it('rejects scopes outside the typed API key scope vocabulary', () => {
-      expect(matchScope('transactions:*', 'transactions:execute')).toBe(false);
-      expect(matchScope('*', 'transactions:execute')).toBe(false);
-      expect(matchScope('admin', 'transactions:execute')).toBe(false);
+    it('matches resource wildcard', () => {
+      expect(matchScope('transactions:*', 'transactions:write')).toBe(true);
+      expect(matchScope('transactions:*', 'transactions:read')).toBe(true);
+      expect(matchScope('transactions:*', 'wallets:read')).toBe(false);
+    });
+
+    it('matches global wildcard * and admin', () => {
+      expect(matchScope('*', 'transactions:write')).toBe(true);
+      expect(matchScope('*', 'wallets:read')).toBe(true);
+      expect(matchScope('admin', 'transactions:write')).toBe(true);
+      expect(matchScope('admin', 'policies:delete')).toBe(true);
     });
   });
 
@@ -86,7 +93,7 @@ describe('ScopesGuard & matchScope', () => {
     it('allows access when route is @Public()', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
         if (key === IS_PUBLIC_KEY) return true;
-        if (key === SCOPES_KEY) return ['transactions:execute'];
+        if (key === SCOPES_KEY) return ['transactions:write'];
         return undefined;
       });
 
@@ -106,7 +113,7 @@ describe('ScopesGuard & matchScope', () => {
 
     it('throws UnauthorizedException when user is unauthenticated on scoped route', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
-        if (key === SCOPES_KEY) return ['transactions:execute'];
+        if (key === SCOPES_KEY) return ['transactions:write'];
         return undefined;
       });
 
@@ -116,7 +123,7 @@ describe('ScopesGuard & matchScope', () => {
 
     it('allows access for JWT OWNER or ADMIN users', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
-        if (key === SCOPES_KEY) return ['transactions:execute'];
+        if (key === SCOPES_KEY) return ['transactions:write'];
         return undefined;
       });
 
@@ -137,22 +144,22 @@ describe('ScopesGuard & matchScope', () => {
 
     it('allows access when API key has exact required scope', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
-        if (key === SCOPES_KEY) return ['transactions:execute'];
+        if (key === SCOPES_KEY) return ['transactions:write'];
         return undefined;
       });
 
       const context = createMockContext({
         id: 'key-1',
         isApiKey: true,
-        scopes: ['transactions:execute', 'webhooks:manage'],
+        permissions: ['transactions:write', 'wallets:read'],
       });
 
       expect(guard.canActivate(context)).toBe(true);
     });
 
-    it('rejects access when API key has an invalid wildcard scope', () => {
+    it('allows access when API key has wildcard scope', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
-        if (key === SCOPES_KEY) return ['transactions:execute', 'webhooks:manage'];
+        if (key === SCOPES_KEY) return ['transactions:write', 'transactions:read'];
         return undefined;
       });
 
@@ -167,25 +174,25 @@ describe('ScopesGuard & matchScope', () => {
         scopes: ['*'],
       });
 
-      expect(() => guard.canActivate(resourceWildcardContext)).toThrow(ForbiddenException);
-      expect(() => guard.canActivate(globalWildcardContext)).toThrow(ForbiddenException);
+      expect(guard.canActivate(resourceWildcardContext)).toBe(true);
+      expect(guard.canActivate(globalWildcardContext)).toBe(true);
     });
 
     it('throws ForbiddenException when API key is missing required scope', () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
-        if (key === SCOPES_KEY) return ['transactions:execute', 'webhooks:manage'];
+        if (key === SCOPES_KEY) return ['transactions:write', 'policies:delete'];
         return undefined;
       });
 
       const context = createMockContext({
         id: 'key-1',
         isApiKey: true,
-        scopes: ['transactions:execute'],
+        permissions: ['transactions:write'],
       });
 
       expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
       expect(() => guard.canActivate(context)).toThrow(
-        'Insufficient API key permissions. Missing required scope(s): webhooks:manage',
+        'Insufficient API key permissions. Missing required scope(s): policies:delete',
       );
     });
   });
