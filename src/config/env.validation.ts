@@ -69,6 +69,9 @@ export const redisEnvSchema = z.object({
 });
 
 export const balanceCacheEnvSchema = z.object({
+  // Native (XLM) balance below which a wallet is flagged as low in balance
+  // reporting. Validated here so a malformed value fails at boot.
+  LOW_XLM_THRESHOLD: z.coerce.number().positive().default(10),
   // Seconds a cached Stellar balance may be served before it is re-read from
   // the RPC. Keep it short: a confirmed transaction deletes the key, so the TTL
   // only bounds the staleness window when an invalidation is missed.
@@ -89,7 +92,7 @@ export const authEnvSchema = z.object({
   PASSKEY_RP_ID: z.string().default('localhost'),
   PASSKEY_RP_NAME: z.string().default('Astroid'),
   PASSKEY_ORIGIN: z.string().default('http://localhost:3001'),
-  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().default(86400),
+  API_KEY_ROTATION_GRACE_PERIOD_SECONDS: z.coerce.number().int().positive().max(2592000).default(86400),
 });
 
 export const stellarEnvSchema = z.object({
@@ -364,6 +367,11 @@ export const rateLimitEnvSchema = z.object({
   RATE_LIMIT_WEBHOOK_CREATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
   RATE_LIMIT_WEBHOOK_ROTATE_MAX: z.coerce.number().int().positive().default(10),
   RATE_LIMIT_WEBHOOK_ROTATE_WINDOW_SECONDS: z.coerce.number().int().positive().default(3600),
+  RATE_LIMIT_CREDENTIAL_PER_MINUTE: z.coerce.number().int().positive().default(120),
+  RATE_LIMIT_CREDENTIAL_MINUTE_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_CREDENTIAL_PER_DAY: z.coerce.number().int().positive().default(10000),
+  RATE_LIMIT_CREDENTIAL_DAY_WINDOW_SECONDS: z.coerce.number().int().positive().default(86400),
+  RATE_LIMIT_CREDENTIAL_QUOTA_CACHE_SECONDS: z.coerce.number().int().positive().default(60),
 });
 
 export const healthEnvSchema = z.object({
@@ -392,6 +400,14 @@ export const shutdownEnvSchema = z.object({
   SHUTDOWN_GRACE_PERIOD_MS: z.coerce.number().int().positive().default(20_000),
 });
 
+export const rotationEnvSchema = z.object({
+  API_KEY_ROTATION_GRACE_PERIOD_HOURS: z
+    .coerce.number()
+    .int()
+    .positive()
+    .default(24),
+});
+
 export const aiEnvSchema = z.object({
   AI_PROVIDER: z.string().default('nvidia'),
   AI_PROVIDER_KEY: z.string().min(1, 'AI_PROVIDER_KEY is required'),
@@ -408,7 +424,8 @@ export const INSECURE_DEFAULT_ENCRYPTION_KEY =
   '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 export const encryptionEnvSchema = z.object({
-  // Legacy alias accepted as a fallback when ENCRYPTION_KEY is unset.
+  // Legacy alias still honoured by `EncryptionService` when `ENCRYPTION_KEY`
+  // is absent. Validated in the same slice so a malformed value fails at boot.
   ENCRYPTION_MASTER_KEY: z.string().optional(),
   ENCRYPTION_KEY: z
     .string()

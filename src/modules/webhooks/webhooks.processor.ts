@@ -35,6 +35,7 @@ import {
   WebhookFailureCategory,
 } from './utils/failure-classification';
 import { WebhookAttemptService } from './services/webhook-attempt.service';
+import { WebhookDeadLetterService } from './services/webhook-dead-letter.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { parseRetryAfter } from '../../utils/retry-after.util';
 
@@ -142,6 +143,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
     @Optional() eventBusService?: EventBusService,
     @Optional() private readonly deliveryAttempts?: WebhookAttemptService,
     @Optional() private readonly encryptionService?: EncryptionService,
+    @Optional() private readonly deadLetter?: WebhookDeadLetterService,
   ) {
     super();
     this.circuit = compatibilityService && 'beforeAttempt' in compatibilityService
@@ -415,8 +417,13 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             eventName,
             eventId,
             payload,
-            status: 'FAILED',
+            status: 'DEAD_LETTER',
             attempts: job.attemptsMade + 1,
+            lastError: errorMessage,
+            responseStatus,
+            failureCategory: WebhookFailureCategory.Permanent,
+            failureCode: 'DESTINATION_REJECTED',
+            lastAttemptAt: new Date(),
           });
           await this.auditTerminalFailure(job, errorMessage);
           throw new PermanentJobError(errorMessage);
@@ -467,7 +474,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
           eventName,
           eventId,
           payload,
-          status: isLastAttempt ? 'FAILED' : 'RETRYING',
+          status: isLastAttempt ? 'DEAD_LETTER' : 'RETRYING',
           attempts: job.attemptsMade + 1,
           lastError: errorMessage,
           responseStatus,
@@ -487,6 +494,15 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             category: classification.category,
             code: classification.code,
             circuitStatus: 'CLOSED',
+          });
+          // The worker owns the dead-letter entry for an exhausted delivery, so
+          // the record carries the attempt history even after job retention ends.
+          await this.deadLetter?.recordTerminalFailure(job, {
+            failedReason: errorMessage ?? 'unknown error',
+            attemptsMade: job.attemptsMade + 1,
+            responseStatus,
+            failureCategory: classification.category,
+            failureCode: classification.code,
           });
         }
         // Re-throw preserving the original error message for HTTP statuses
@@ -532,7 +548,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
     eventName: string;
     eventId: string;
     payload: unknown;
-    status: 'PENDING' | 'RETRYING' | 'FAILED' | 'DELIVERED';
+    status: 'PENDING' | 'RETRYING' | 'DEAD_LETTER' | 'FAILED' | 'DELIVERED';
     attempts: number;
     lastError?: string;
     responseStatus?: number;

@@ -25,6 +25,7 @@ export enum ErrorCode {
   TOKEN_EXPIRED = 'TOKEN_EXPIRED',
   INVALID_TOKEN = 'INVALID_TOKEN',
   SESSION_REVOKED = 'SESSION_REVOKED',
+  REFRESH_TOKEN_REUSED = 'REFRESH_TOKEN_REUSED',
 
   // Financial governance
   POLICY_VIOLATION = 'POLICY_VIOLATION',
@@ -44,6 +45,8 @@ export enum ErrorCode {
 
   // Stellar
   STELLAR_ERROR = 'STELLAR_ERROR',
+  /** A transaction failed deterministic Soroban preflight and must not be retried. */
+  SIMULATION_FAILED = 'SIMULATION_FAILED',
   INVALID_STELLAR_ADDRESS = 'INVALID_STELLAR_ADDRESS',
   INVALID_STELLAR_TRANSACTION = 'INVALID_STELLAR_TRANSACTION',
   CONTRACT_REVERTED = 'CONTRACT_REVERTED',
@@ -57,6 +60,11 @@ export enum ErrorCode {
   SOROBAN_REQUEST_REJECTED = 'SOROBAN_REQUEST_REJECTED',
 
   // Resilience
+  /**
+   * The database cannot be reached or the client failed to initialise (Prisma
+   * initialisation error or engine panic). Transient: safe to retry later.
+   */
+  DATABASE_UNAVAILABLE = 'DATABASE_UNAVAILABLE',
   CIRCUIT_OPEN = 'CIRCUIT_OPEN',
   LOCK_ACQUISITION_FAILED = 'LOCK_ACQUISITION_FAILED',
 
@@ -84,6 +92,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.TOKEN_EXPIRED]: 401,
   [ErrorCode.INVALID_TOKEN]: 401,
   [ErrorCode.SESSION_REVOKED]: 401,
+  [ErrorCode.REFRESH_TOKEN_REUSED]: 401,
   [ErrorCode.POLICY_VIOLATION]: 422,
   [ErrorCode.BUDGET_EXCEEDED]: 422,
   [ErrorCode.INSUFFICIENT_FUNDS]: 422,
@@ -98,12 +107,14 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.VELOCITY_LIMIT_EXCEEDED]: 422,
   [ErrorCode.PRICE_UNAVAILABLE]: 503,
   [ErrorCode.STELLAR_ERROR]: 502,
+  [ErrorCode.SIMULATION_FAILED]: 422,
   [ErrorCode.INVALID_STELLAR_ADDRESS]: 400,
   [ErrorCode.INVALID_STELLAR_TRANSACTION]: 400,
   [ErrorCode.CONTRACT_REVERTED]: 422,
   [ErrorCode.CONTRACT_PANIC]: 422,
   [ErrorCode.SOROBAN_UNAVAILABLE]: 503,
   [ErrorCode.SOROBAN_REQUEST_REJECTED]: 400,
+  [ErrorCode.DATABASE_UNAVAILABLE]: 503,
   [ErrorCode.CIRCUIT_OPEN]: 503,
   [ErrorCode.LOCK_ACQUISITION_FAILED]: 409,
   [ErrorCode.IDEMPOTENCY_KEY_MISMATCH]: 422,
@@ -131,6 +142,7 @@ export const ERROR_TITLE: Record<ErrorCode, string> = {
   [ErrorCode.TOKEN_EXPIRED]: 'Token Expired',
   [ErrorCode.INVALID_TOKEN]: 'Invalid Token',
   [ErrorCode.SESSION_REVOKED]: 'Session Revoked',
+  [ErrorCode.REFRESH_TOKEN_REUSED]: 'Refresh token reused and family revoked',
   [ErrorCode.POLICY_VIOLATION]: 'Policy Violation',
   [ErrorCode.BUDGET_EXCEEDED]: 'Budget Exceeded',
   [ErrorCode.INSUFFICIENT_FUNDS]: 'Insufficient Funds',
@@ -145,12 +157,14 @@ export const ERROR_TITLE: Record<ErrorCode, string> = {
   [ErrorCode.VELOCITY_LIMIT_EXCEEDED]: 'Velocity Limit Exceeded',
   [ErrorCode.PRICE_UNAVAILABLE]: 'Price Quote Unavailable',
   [ErrorCode.STELLAR_ERROR]: 'Stellar Network Error',
+  [ErrorCode.SIMULATION_FAILED]: 'Transaction Simulation Failed',
   [ErrorCode.INVALID_STELLAR_ADDRESS]: 'Invalid Stellar Address',
   [ErrorCode.INVALID_STELLAR_TRANSACTION]: 'Invalid Stellar Transaction',
   [ErrorCode.CONTRACT_REVERTED]: 'Smart Contract Reverted',
   [ErrorCode.CONTRACT_PANIC]: 'Smart Contract Panicked',
   [ErrorCode.SOROBAN_UNAVAILABLE]: 'Soroban RPC Unavailable',
   [ErrorCode.SOROBAN_REQUEST_REJECTED]: 'Soroban RPC Request Rejected',
+  [ErrorCode.DATABASE_UNAVAILABLE]: 'Database Unavailable',
   [ErrorCode.CIRCUIT_OPEN]: 'Service Temporarily Unavailable',
   [ErrorCode.LOCK_ACQUISITION_FAILED]: 'Resource Locked',
   [ErrorCode.IDEMPOTENCY_KEY_MISMATCH]: 'Idempotency Key Payload Mismatch',
