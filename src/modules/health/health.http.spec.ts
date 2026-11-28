@@ -129,6 +129,33 @@ describe('Health probes over HTTP', () => {
     });
   });
 
+  it('answers GET /health/ready with 503 when the Soroban RPC is down', async () => {
+    stellarIndicator.checkSorobanRpcHealth.mockResolvedValue({
+      status: 'down',
+      latencyMs: 2000,
+      url: 'https://soroban.internal',
+      error: 'Soroban RPC health check timed out after 2000ms',
+    });
+
+    const res = await fetch(`${baseUrl}/health/ready`);
+    const text = await res.text();
+
+    expect(res.status).toBe(503);
+    expect(JSON.parse(text)).toMatchObject({
+      success: false,
+      data: {
+        status: 'down',
+        services: {
+          database: { status: 'up' },
+          cache: { status: 'up' },
+          queue: { status: 'up' },
+          soroban: { status: 'down', error: 'timeout' },
+        },
+      },
+    });
+    expect(text).not.toMatch(/soroban\.internal|https:/);
+  });
+
   it('answers GET /health/ready with 503 when only the queue connection is down', async () => {
     queueIndicator.checkHealth.mockResolvedValue({
       status: 'down',

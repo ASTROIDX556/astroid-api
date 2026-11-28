@@ -793,6 +793,7 @@ model ApiKey {
   expiresAt      DateTime?
   revokedAt      DateTime?
   rotatedAt      DateTime?
+  previousKeyExpiresAt DateTime?
   replacementId  String?
   createdAt      DateTime  @default(now())
 
@@ -801,6 +802,7 @@ model ApiKey {
 
   @@index([organizationId])
   @@index([prefix])
+  @@index([rotatedFromId])
   @@map("api_keys")
 }
 
