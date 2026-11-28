@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DelayedError, Job, UnrecoverableError } from 'bullmq';
+import { DelayedError, Job } from 'bullmq';
 import { PermanentJobError } from '../../queues/queue-policy';
 import { Queues } from '../../queues/queues.constants';
 import { WebhookJobData, WebhookJobResult } from './types/webhook-job.types';
@@ -320,6 +320,8 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
           timeoutMs: this.config.webhookHttpTimeoutMs,
         });
 
+        // Capture responseStatus IMMEDIATELY after the response is received
+        // This must be before any throw so it's available in catch block
         responseStatus = response.status;
         const succeeded = response.status >= 200 && response.status < 300;
         await this.recordAttempt({
@@ -350,6 +352,47 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
         this.logger.debug(`Webhook ${webhookId} delivered successfully${requestTrace}`);
         await this.circuit?.recordSuccess(webhookId, organizationId, endpoint);
       } catch (error) {
+        // Handle PermanentJobError (non-transient 4xx, redirects, config errors) immediately
+        if (error instanceof PermanentJobError) {
+          if (!attemptRecorded) {
+            attemptRecorded = true;
+            const attemptClassification = classifyWebhookFailure(error, responseStatus);
+            await this.recordAttempt({
+              webhookId,
+              organizationId,
+              eventId,
+              attemptNumber: job.attemptsMade + 1,
+              status: 'FAILED',
+              responseStatus,
+              durationMs: Date.now() - attemptStartedAt,
+              errorCode: attemptClassification.code,
+              errorMessage: error.message,
+            });
+          }
+          const failedReason = error.message;
+          const classification = classifyWebhookFailure(error, responseStatus);
+          await this.persistState({
+            webhookId,
+            organizationId,
+            eventName,
+            eventId,
+            payload,
+            status: 'FAILED',
+            attempts: job.attemptsMade + 1,
+            lastError: failedReason,
+            responseStatus,
+            failureCategory: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
+            failureCode: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
+            lastAttemptAt: new Date(),
+          });
+          await this.auditTerminalFailure(job, failedReason, responseStatus, endpoint, {
+            category: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
+            code: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
+            circuitStatus: 'CLOSED',
+          });
+          throw error;
+        }
+
         if (!attemptRecorded) {
           attemptRecorded = true;
           const attemptClassification = classifyWebhookFailure(error, responseStatus);
@@ -365,39 +408,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             errorMessage: error instanceof Error ? error.message : 'Webhook delivery failed',
           });
         }
-        if (error instanceof UnrecoverableError) {
-          if (error instanceof PermanentJobError) {
-            const failedReason = error.message;
-            const classification = classifyWebhookFailure(error, responseStatus);
-            await this.persistState({
-              webhookId,
-              organizationId,
-              eventName,
-              eventId,
-              payload,
-              status: 'DEAD_LETTER',
-              attempts: job.attemptsMade + 1,
-              lastError: failedReason,
-              responseStatus,
-              failureCategory: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
-              failureCode: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
-              lastAttemptAt: new Date(),
-            });
-            await this.auditTerminalFailure(job, failedReason, responseStatus, endpoint, {
-              category: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
-              code: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
-              circuitStatus: 'CLOSED',
-            });
-            await this.deadLetter?.recordTerminalFailure(job, {
-              failedReason,
-              attemptsMade: job.attemptsMade + 1,
-              responseStatus,
-              failureCategory: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
-              failureCode: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
-            });
-          }
-          throw error;
-        }
+
         if (error instanceof WebhookDestinationError) {
           errorMessage = error.message;
           await this.persistState({
@@ -417,11 +428,19 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
           await this.auditTerminalFailure(job, errorMessage);
           throw new PermanentJobError(errorMessage);
         }
-        errorMessage = error instanceof WebhookDestinationResolutionError
-          ? error.message
-          : error instanceof Error && /^HTTP \d{3}$/.test(error.message)
-            ? error.message
-            : 'Webhook delivery failed';
+
+        // Preserve HTTP status error messages using responseStatus when available
+        if (error instanceof WebhookDestinationResolutionError) {
+          errorMessage = error.message;
+        } else if (responseStatus !== undefined && responseStatus >= 400) {
+          // Use the actual HTTP status from the response
+          errorMessage = `HTTP ${responseStatus}`;
+        } else if (error instanceof Error && /^HTTP\s+\d{3}$/.test(error.message)) {
+          // Fallback: preserve error messages that look like HTTP statuses
+          errorMessage = error.message;
+        } else {
+          errorMessage = 'Webhook delivery failed';
+        }
         const classification = classifyWebhookFailure(error, responseStatus);
         if (this.circuit?.enabled) {
           await this.circuit.recordFailure(
@@ -486,6 +505,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             failureCode: classification.code,
           });
         }
+        // Re-throw preserving the original error message for HTTP statuses
         throw new Error(errorMessage);
       }
 

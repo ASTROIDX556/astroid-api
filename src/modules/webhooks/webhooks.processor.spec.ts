@@ -44,16 +44,19 @@ describe('WebhooksProcessor', () => {
     fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
     const destinationPolicy = {
-      post: async (url: string, options: { headers: Record<string, string>; body: Buffer; timeoutMs: number }) => {
+      post: async (url: string, options: { headers: Record<string, string>; body: Buffer; timeoutMs: number; signal?: AbortSignal }) => {
         const response = await fetch(url, {
           method: 'POST',
           headers: options.headers,
           body: options.body.toString('utf8'),
-          signal: AbortSignal.timeout(options.timeoutMs),
+          signal: options.signal,
         });
+        // Return headers as a plain Record to match WebhookResponse type
         const headers: Record<string, string | string[] | undefined> = {};
-        for (const [key, value] of response.headers.entries()) {
-          headers[key.toLowerCase()] = value;
+        if (response.headers) {
+          for (const [key, value] of Object.entries(response.headers)) {
+            headers[key.toLowerCase()] = value;
+          }
         }
         return { status: response.status, headers };
       },
@@ -70,6 +73,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -101,6 +105,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -112,6 +117,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 201,
+        headers: {},
         text: () => Promise.resolve('Created'),
       });
 
@@ -123,6 +129,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -140,6 +147,7 @@ describe('WebhooksProcessor', () => {
         fetchSpy.mockResolvedValue({
           ok: false,
           status,
+          headers: {},
           text: () => Promise.resolve(`Error ${status}`),
         });
 
@@ -174,6 +182,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {},
         text: () => Promise.resolve('Internal Server Error'),
       });
 
@@ -186,6 +195,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 502,
+        headers: {},
         text: () => Promise.resolve('Bad Gateway'),
       });
 
@@ -197,6 +207,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 503,
+        headers: {},
         text: () => Promise.resolve('Service Unavailable'),
       });
 
@@ -208,6 +219,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 429,
+        headers: {},
         text: () => Promise.resolve('Too Many Requests'),
       });
 
@@ -220,6 +232,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {},
         text: () => Promise.resolve('Internal Server Error'),
       });
 
@@ -264,6 +277,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: true,
         status: 200,
+        headers: {},
         text: () => Promise.resolve('OK'),
       });
 
@@ -277,6 +291,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 503,
+        headers: {},
         text: () => Promise.resolve('Service Unavailable'),
       });
 
@@ -297,6 +312,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 503,
+        headers: {},
         text: () => Promise.resolve('Service Unavailable'),
       });
       const job = createMockJob({
@@ -350,7 +366,7 @@ describe('WebhooksProcessor', () => {
     it('keeps the same event identity across retry attempts', async () => {
       const upsert = vi.fn().mockResolvedValue({});
       mockPrisma.webhookDelivery = { upsert };
-      fetchSpy.mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve('OK') });
+      fetchSpy.mockResolvedValue({ ok: true, status: 200, headers: {}, text: () => Promise.resolve('OK') });
 
       const firstAttempt = createMockJob();
       const retryAttempt = createMockJob({ attemptsMade: 1 } as Partial<Job<WebhookJobData>>);
@@ -368,6 +384,7 @@ describe('WebhooksProcessor', () => {
       fetchSpy.mockResolvedValue({
         ok: false,
         status: 500,
+        headers: {},
         text: () => Promise.resolve(secretEcho),
       });
 
@@ -410,7 +427,7 @@ describe('WebhooksProcessor', () => {
     it('marks the delivery RETRYING while attempts remain and DEAD_LETTER on the last attempt', async () => {
       const upsert = vi.fn().mockResolvedValue({});
       mockPrisma.webhookDelivery = { upsert };
-      fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
+      fetchSpy.mockResolvedValue({ ok: false, status: 503, headers: {}, text: () => Promise.resolve('nope') });
 
       const maxAttempts = 5;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -444,7 +461,7 @@ describe('WebhooksProcessor', () => {
           },
         },
       );
-      fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
+      fetchSpy.mockResolvedValue({ ok: false, status: 503, headers: {}, text: () => Promise.resolve('nope') });
 
       const maxAttempts = 5;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -476,7 +493,7 @@ describe('WebhooksProcessor', () => {
           },
         },
       );
-      fetchSpy.mockResolvedValue({ ok: false, status: 503, text: () => Promise.resolve('nope') });
+      fetchSpy.mockResolvedValue({ ok: false, status: 503, headers: {}, text: () => Promise.resolve('nope') });
 
       await expect(auditedProcessor.process(createMockJob())).rejects.toThrow('HTTP 503');
 
