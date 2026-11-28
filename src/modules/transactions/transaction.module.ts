@@ -10,6 +10,7 @@ import { BudgetModule } from '../budgets/budget.module';
 import { SorobanSimulationService } from './services/soroban-simulation.service';
 import { StellarSimulationService } from './services/stellar-simulation.service';
 import { GasEstimationService } from './services/gas-estimation.service';
+import { TransactionPreflightService } from './services/transaction-preflight.service';
 import { StellarModule } from '../stellar/stellar.module';
 import { SpendingLimitService } from './spending-limit.service';
 import { SpendingLimitGuard } from './guards/spending-limit.guard';
@@ -17,6 +18,10 @@ import { BullModule } from '@nestjs/bullmq';
 import { Queues } from '../../queues/queues.constants';
 import { createQueueRegistrationOptions } from '../../queues/queue-policy';
 import { TransactionWorker } from './workers/transaction.worker';
+import { TransactionIdempotencyCleanupService } from './transaction-idempotency-cleanup.service';
+import { TransactionIdempotencyStore } from './idempotency/transaction-idempotency.store';
+import { IdempotencyInterceptor } from '../../common/interceptors/idempotency.interceptor';
+import { IDEMPOTENCY_STORE } from '../../common/interceptors/idempotency-store';
 import { IdempotencyModule } from '../../common/idempotency/idempotency.module';
 import { ApprovalExpiryQueue } from '../../queues/approval-expiry.queue';
 
@@ -25,6 +30,9 @@ import { ApprovalExpiryQueue } from '../../queues/approval-expiry.queue';
  * and budgets to enforce governance on every payment. Stellar + events are
  * provided globally. Exports the service so the approvals module can execute an
  * approved proposal's transaction.
+ *
+ * IdempotencyModule is imported so IdempotencyService is available to both
+ * TransactionService and IdempotencyInterceptor on the create route.
  */
 @Module({
   imports: [
@@ -55,9 +63,14 @@ import { ApprovalExpiryQueue } from '../../queues/approval-expiry.queue';
     SorobanSimulationService,
     StellarSimulationService,
     GasEstimationService,
+    TransactionPreflightService,
     SpendingLimitService,
     SpendingLimitGuard,
     TransactionWorker,
+    TransactionIdempotencyCleanupService,
+    TransactionIdempotencyStore,
+    IdempotencyInterceptor,
+    { provide: IDEMPOTENCY_STORE, useExisting: TransactionIdempotencyStore },
     ApprovalExpiryQueue,
   ],
   exports: [TransactionService, ApprovalExpiryQueue, SorobanSimulationService, StellarSimulationService, GasEstimationService, SpendingLimitService],

@@ -259,6 +259,7 @@ model User {
   apiKeys       ApiKey[]
   credentials         PasskeyCredential[]
   passkeyChallenges   PasskeyChallenge[]
+  refreshTokens RefreshToken[]
 
   @@index([organizationId])
   @@index([status])
@@ -390,16 +391,7 @@ model Budget {
   spent          Decimal      @default(0) @db.Decimal(30, 7)
   period         BudgetPeriod @default(MONTHLY)
   periodStart    DateTime     @default(now())
-  // End of the current fixed period; null for ONE_TIME budgets.
-  periodEnd      DateTime?
-  // Immutable first period anchor: month-end clamping is always relative to it.
-  periodAnchor   DateTime?
-  // Number of completed periods since periodAnchor.
-  periodIndex    Int          @default(0)
-  // IANA timezone used for period boundaries (e.g. Africa/Lagos).
-  timezone       String       @default("UTC")
-  // Amount transferred into the next period when one elapses.
-  carryOverRule  BudgetCarryOverRule @default(NONE)
+  periodEnd      DateTime?    @default(now())
   rollover       Boolean      @default(false)
   enabled        Boolean      @default(true)
   // Per-budget override of the percentage thresholds that emit budget alerts.
@@ -479,6 +471,11 @@ model BudgetReservation {
   amount         Decimal           @db.Decimal(30, 7)
   settledAmount  Decimal?          @db.Decimal(30, 7)
   status         ReservationStatus @default(PENDING)
+  // Start of the budget period the hold was taken in. Settling or releasing
+  // only adjusts `spent` while the budget is still in that period; after a
+  // rollover the hold belongs to the closed period's snapshot and the new
+  // period's spend is never touched. Null for holds created before this column.
+  periodStart    DateTime?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
@@ -517,6 +514,11 @@ model Transaction {
   stellarHash       String?
   confirmationCount Int               @default(0)
   gasEstimate       Decimal?          @db.Decimal(30, 7)
+  simulatedAt       DateTime?
+  minResourceFee    Decimal?          @db.Decimal(30, 0)
+  footprintSummary  Json?
+  simulationErrorCode    String?
+  simulationErrorMessage String?
   metadata          Json              @default("{}")
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -775,13 +777,14 @@ model ApiKey {
   permissions    String[]  @default([])
   scopes         String[]  @default(["read"])
   allowedIps     String[]  @default([])
-  // Per-key requests-per-minute override for the API rate limiter. Null keeps
-  // the organization's configured tier limit.
+  // Optional per-key override of the request budget (requests per window).
+  // When null the key is limited by its scope tier / the global default.
   rateLimitPerMinute Int?
   lastUsedAt     DateTime?
   expiresAt      DateTime?
   revokedAt      DateTime?
   rotatedAt      DateTime?
+  previousKeyExpiresAt DateTime?
   replacementId  String?
   createdAt      DateTime  @default(now())
 
@@ -790,12 +793,17 @@ model ApiKey {
 
   @@index([organizationId])
   @@index([prefix])
+  @@index([rotatedFromId])
   @@map("api_keys")
 }
 
 enum WebhookDeliveryStatus {
   PENDING
   RETRYING
+  // A permanent rejection (4xx/redirect) or an exhausted retry budget. The
+  // delivery is inspectable and can be replayed with
+  // `POST /webhooks/deliveries/:id/replay`.
+  DEAD_LETTER
   FAILED
   DELIVERED
 }
@@ -961,6 +969,24 @@ model Session {
   @@index([expiresAt])
   @@index([familyId])
   @@map("sessions")
+}
+
+model RefreshToken {
+  id              String   @id @default(uuid(7))
+  familyId        String
+  userId          String
+  hashedValue     String
+  issuedAt        DateTime @default(now())
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  replacedById    String?
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([familyId, hashedValue])
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("refresh_tokens")
 }
 
 // ---------------------------------------------------------------------------

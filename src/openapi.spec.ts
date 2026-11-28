@@ -42,9 +42,13 @@ import {
   RouteDocumentationGap,
   collectRefs,
   findDanglingRefs,
+  findDuplicateEnvelopeComponents,
+  findInlineErrorSchemas,
   findDuplicateRoutes,
   findMissingDeclaredSchemas,
   findMissingRequestSchemas,
+  findOperationsMissingSecuritySchemes,
+  findOperationsMissingStandardErrors,
   findOperationsWithoutResponses,
   findOperationsWithoutSuccessEnvelope,
   findOperationsWithoutSuccessSchema,
@@ -284,6 +288,13 @@ const ROUTE_CHECKS: ReadonlyArray<[RouteCheck, string]> = [
   ['publicSecurity', 'declares no security requirement on @Public() routes'],
 ];
 
+/**
+ * Infrastructure probes answer with the success envelope even when unhealthy
+ * (`success: false` plus per-dependency detail), not with problem details, and
+ * are exempt from the rate limiter. They are held to their own contract.
+ */
+const INFRASTRUCTURE_PROBES = ['/health/live', '/health/ready'];
+
 /** Paths the API serves outside its prefix, as they appear in the document. */
 const UNPREFIXED_PATHS = new Set(GLOBAL_PREFIX_EXCLUDED_ROUTES.map((route) => `/${route.path}`));
 
@@ -443,7 +454,7 @@ describe('OpenAPI Documentation', () => {
 
     expect(
       parameters.find((parameter) => parameter.in === 'header' && parameter.name === 'Idempotency-Key'),
-    ).toMatchObject({ required: false });
+    ).toMatchObject({ required: true });
   });
 
   it('documents at least one response for every operation', () => {
@@ -528,6 +539,37 @@ describe('OpenAPI Documentation', () => {
       const schema = Object.values(content ?? {})[0]?.schema;
       expect(collectRefs(schema).has('#/components/schemas/PaginationMetaDto'), path).toBe(true);
     }
+  });
+
+  it('offers every scheme the authentication guard accepts on protected operations', () => {
+    expect(
+      findOperationsMissingSecuritySchemes(routes, document, ['access-token', 'api-key'], handlers),
+    ).toEqual([]);
+  });
+
+  it('references a shared component schema for every error response body', () => {
+    expect(findInlineErrorSchemas(document, handlers, INFRASTRUCTURE_PROBES)).toEqual([]);
+  });
+
+  it('documents the standard error responses each operation can answer with', () => {
+    expect(
+      findOperationsMissingStandardErrors(
+        routes,
+        document,
+        {
+          always: [429, 500],
+          authenticated: [401, 403],
+          withBody: [400],
+          withTrailingPathParam: [404],
+          exclusions: INFRASTRUCTURE_PROBES,
+        },
+        handlers,
+      ),
+    ).toEqual([]);
+  });
+
+  it('declares the success envelope in exactly one component schema', () => {
+    expect(findDuplicateEnvelopeComponents(document)).toEqual([]);
   });
 
   it('should have security schemes defined', () => {
