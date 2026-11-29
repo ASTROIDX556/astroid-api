@@ -7,6 +7,8 @@ export type StellarConfig = {
   sorobanRpcUrl: string;
   registryContractId: string;
   useMock: boolean;
+  maxGasLimit?: number;
+  gasSafetyBufferPercent?: number;
 };
 
 export const stellarConfig = registerAs('stellar', (): StellarConfig => {

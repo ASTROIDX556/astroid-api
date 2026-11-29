@@ -169,6 +169,11 @@ export class MetricsService implements OnModuleDestroy {
     );
   }
 
+  recordAuditArchive(count: number, outcome: 'archived' | 'deleted' | 'failed'): void {
+    // No-op stub: extend with a Counter metric when needed
+    void count; void outcome;
+  }
+
   async onModuleDestroy(): Promise<void> {
     await Promise.all(Array.from(this.queueHandles.values()).map((queue) => queue.close()));
   }

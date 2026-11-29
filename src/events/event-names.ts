@@ -17,6 +17,7 @@ export const DomainEventName = {
   WalletFrozen: 'wallet.frozen',
   WalletArchived: 'wallet.archived',
   WalletBalanceUpdated: 'wallet.balance_updated',
+  WalletBalanceDriftDetected: 'wallet.balance_drift_detected',
 
   // Agent
   AgentRegistered: 'agent.registered',
@@ -40,6 +41,8 @@ export const DomainEventName = {
   BudgetConsumed: 'budget.consumed',
   BudgetExceeded: 'budget.exceeded',
   BudgetWarning: 'budget.warning',
+  BudgetThresholdReached: 'budget.threshold_reached',
+  BudgetPeriodRollover: 'budget.period_rollover',
 
   // Proposal / approval
   ProposalCreated: 'proposal.created',
@@ -59,10 +62,19 @@ export const DomainEventName = {
   // Risk
   RiskEvaluated: 'risk.evaluated',
   RiskAlert: 'risk.alert',
+  RiskThresholdExceeded: 'risk.threshold_exceeded',
 
   // Notification / audit
   NotificationCreated: 'notification.created',
   AuditRecorded: 'audit.recorded',
+
+  // Session
+  SessionFamilyRevoked: 'session.family_revoked',
+
+  // Webhook circuit breaker
+  WebhookCircuitOpened: 'webhook.circuit_opened',
+  WebhookCircuitClosed: 'webhook.circuit_closed',
+  WebhookDeliveryFailed: 'webhook.delivery_failed',
 
   // Dead letter queue / background job lifecycle
   JobFailed: 'dead_letter.job_failed',

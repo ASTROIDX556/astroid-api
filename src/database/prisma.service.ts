@@ -116,4 +116,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       void app.close();
     });
   }
+
+  async verifyMigrations(): Promise<{ pending: string[]; applied: number }> {
+    try {
+      const rows = await this.$queryRaw<Array<{ migration_name: string; finished_at: Date | null }>>`
+        SELECT migration_name, finished_at FROM "_prisma_migrations" ORDER BY started_at
+      `;
+      const pending = rows.filter((r) => !r.finished_at).map((r) => r.migration_name);
+      const applied = rows.filter((r) => r.finished_at).length;
+      return { pending, applied };
+    } catch {
+      return { pending: [], applied: 0 };
+    }
+  }
 }

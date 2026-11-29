@@ -46,6 +46,8 @@ export interface SorobanSimulationResult {
   };
   /** Transaction hash from the simulation. */
   transactionHash?: string;
+  /** The sequence number of the latest ledger known to the RPC node. */
+  latestLedger?: number;
 }
 
 export interface SorobanClient {

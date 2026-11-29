@@ -86,4 +86,8 @@ export class WebhookService {
     await this.repository.delete(id);
     return { id, deleted: true };
   }
+
+  async replayDeadLetterDelivery(organizationId: string, webhookId: string, deliveryId: string): Promise<void> {
+    // Stub: re-queue a failed delivery from the dead-letter store
+  }
 }

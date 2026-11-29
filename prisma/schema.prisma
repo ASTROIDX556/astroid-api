@@ -107,6 +107,37 @@ enum BudgetPeriod {
   YEARLY
 }
 
+enum BudgetCarryOverRule {
+  NONE
+  UNUSED
+  OVERSPEND
+  NET
+}
+
+enum ReservationStatus {
+  PENDING
+  SETTLED
+  RELEASED
+  EXPIRED
+}
+
+enum BudgetPeriodStatus {
+  OPEN
+  CLOSED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum WebhookCircuitStatus {
+  CLOSED
+  OPEN
+  HALF_OPEN
+}
+
 enum TransactionStatus {
   DRAFT
   PENDING
@@ -347,32 +378,42 @@ model Policy {
 // ---------------------------------------------------------------------------
 
 model Budget {
-  id             String       @id @default(uuid(7))
-  organizationId String
-  parentBudgetId String?
-  agentId        String?
-  name           String
-  currency       String       @default("USDC")
-  limitAmount    Decimal      @default(0) @db.Decimal(30, 7)
-  spent          Decimal      @default(0) @db.Decimal(30, 7)
-  period         BudgetPeriod @default(MONTHLY)
-  periodStart    DateTime     @default(now())
-  rollover       Boolean      @default(false)
-  enabled        Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  deletedAt      DateTime?
+  id              String              @id @default(uuid(7))
+  organizationId  String
+  parentBudgetId  String?
+  agentId         String?
+  name            String
+  currency        String              @default("USDC")
+  limitAmount     Decimal             @default(0) @db.Decimal(30, 7)
+  spent           Decimal             @default(0) @db.Decimal(30, 7)
+  period          BudgetPeriod        @default(MONTHLY)
+  periodStart     DateTime            @default(now())
+  periodEnd       DateTime?
+  periodIndex     Int                 @default(0)
+  periodAnchor    DateTime?
+  timezone        String?
+  rollover        Boolean             @default(false)
+  carryOverRule   BudgetCarryOverRule @default(NONE)
+  alertThresholds Json                @default("[]")
+  enabled         Boolean             @default(true)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  deletedAt       DateTime?
 
-  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  parentBudget Budget?       @relation("BudgetHierarchy", fields: [parentBudgetId], references: [id])
-  children     Budget[]      @relation("BudgetHierarchy")
-  agent        Agent?        @relation(fields: [agentId], references: [id])
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parentBudget Budget?        @relation("BudgetHierarchy", fields: [parentBudgetId], references: [id])
+  children     Budget[]       @relation("BudgetHierarchy")
+  agent        Agent?         @relation(fields: [agentId], references: [id])
   transactions Transaction[]
+  reservations BudgetReservation[]
+  alerts       BudgetAlert[]
+  periodRecords BudgetPeriodRecord[]
 
   @@index([organizationId])
   @@index([parentBudgetId])
   @@index([agentId])
   @@index([organizationId, createdAt])
+  @@index([periodEnd])
   @@map("budgets")
 }
 
@@ -490,11 +531,9 @@ model AuditLog {
   newValue       Json?
   ipAddress      String?
   device         String?
-  // Correlates this entry with the originating request's trace id
-  // (AsyncLocalStorage-backed `TraceContext`, seeded from `x-request-id` /
-  // `x-correlation-id`). Not part of the hash chain — it's correlation
-  // metadata, not tamper-evident content.
   requestId      String?
+  sourceEventId  String?
+  prevHash       String?
   previousHash   String?  // SHA-256 hash of the preceding audit log entry
   hash           String?  // SHA-256 hash of this entry (links to previous)
   createdAt      DateTime @default(now())
@@ -568,6 +607,7 @@ enum WebhookDeliveryStatus {
   RETRYING
   FAILED
   DELIVERED
+  DEAD_LETTER
 }
 
 // ---------------------------------------------------------------------------
@@ -629,6 +669,8 @@ model Session {
   ipAddress        String?
   location         String?
   refreshTokenHash String    @unique
+  familyId         String?
+  consumedAt       DateTime?
   lastActivityAt   DateTime  @default(now())
   expiresAt        DateTime
   revokedAt        DateTime?
@@ -638,6 +680,7 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([familyId])
   @@map("sessions")
 }
 
@@ -764,4 +807,190 @@ model CleanupJobLog {
 
   @@index([jobName, createdAt])
   @@map("cleanup_job_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Budget Reservation — optimistic budget hold for in-flight transactions
+// ---------------------------------------------------------------------------
+
+model BudgetReservation {
+  id             String            @id @default(uuid(7))
+  budgetId       String
+  organizationId String
+  amount         Decimal           @db.Decimal(30, 7)
+  status         ReservationStatus @default(PENDING)
+  periodStart    DateTime?
+  expiresAt      DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+
+  @@index([budgetId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("budget_reservations")
+}
+
+// ---------------------------------------------------------------------------
+// Budget Alert — threshold crossing ledger per budget-period
+// ---------------------------------------------------------------------------
+
+model BudgetAlert {
+  id             String          @id @default(uuid(7))
+  budgetId       String
+  organizationId String
+  periodStart    DateTime
+  threshold      Float
+  currency       String
+  usageAmount    Decimal         @db.Decimal(30, 7)
+  createdAt      DateTime        @default(now())
+
+  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+
+  @@unique([budgetId, periodStart, threshold], name: "budgetId_periodStart_threshold")
+  @@index([budgetId])
+  @@index([organizationId])
+  @@map("budget_alerts")
+}
+
+// ---------------------------------------------------------------------------
+// Budget Period Record — closed/open period history
+// ---------------------------------------------------------------------------
+
+model BudgetPeriodRecord {
+  id              String             @id @default(uuid(7))
+  budgetId        String
+  organizationId  String
+  periodStart     DateTime
+  periodEnd       DateTime
+  status          BudgetPeriodStatus @default(OPEN)
+  openingBalance  Decimal?           @db.Decimal(30, 7)
+  finalSpent      Decimal?           @db.Decimal(30, 7)
+  carryOverRule   BudgetCarryOverRule @default(NONE)
+  closedAt        DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+
+  @@unique([budgetId, periodStart], name: "budgetId_periodStart")
+  @@index([budgetId])
+  @@index([status])
+  @@map("budget_period_records")
+}
+
+// ---------------------------------------------------------------------------
+// Idempotency Record — general-purpose idempotency store
+// ---------------------------------------------------------------------------
+
+model IdempotencyRecord {
+  id              String            @id @default(uuid(7))
+  principalId     String
+  scope           String
+  route           String
+  keyHash         String
+  requestHash     String
+  status          IdempotencyStatus @default(PROCESSING)
+  statusCode      Int?
+  responseBody    Json?
+  transactionId   String?
+  requestId       String?
+  expiresAt       DateTime
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([principalId, scope, route, keyHash])
+  @@index([transactionId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+// ---------------------------------------------------------------------------
+// Transaction Idempotency Record — idempotency store for transactions/approvals
+// ---------------------------------------------------------------------------
+
+model TransactionIdempotencyRecord {
+  id           String            @id @default(uuid(7))
+  principalId  String
+  route        String
+  keyHash      String
+  requestHash  String
+  status       String            @default("PROCESSING")
+  response     Json?
+  expiresAt    DateTime
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([principalId, route, keyHash], name: "principalId_route_keyHash")
+  @@index([expiresAt])
+  @@map("transaction_idempotency_records")
+}
+
+// ---------------------------------------------------------------------------
+// Audit Log Archive — compressed batches of archived audit records
+// ---------------------------------------------------------------------------
+
+model AuditLogArchive {
+  id                 String   @id @default(uuid(7))
+  batchId            String   @unique
+  organizationId     String
+  cutoff             DateTime
+  recordCount        Int
+  payload            Bytes
+  checksum           String
+  chainBoundaryHash  String?
+  archivedThrough    DateTime
+  createdAt          DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([cutoff])
+  @@map("audit_log_archives")
+}
+
+// ---------------------------------------------------------------------------
+// Webhook Circuit State — per-endpoint circuit breaker state
+// ---------------------------------------------------------------------------
+
+model WebhookCircuitState {
+  webhookId            String               @id
+  organizationId       String
+  status               WebhookCircuitStatus @default(CLOSED)
+  consecutiveFailures  Int                  @default(0)
+  totalFailures        Int                  @default(0)
+  openedAt             DateTime?
+  cooldownEndsAt       DateTime?
+  lastFailureAt        DateTime?
+  lastFailureCode      String?
+  lastFailureReason    String?
+  lastSuccessAt        DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([organizationId])
+  @@index([status])
+  @@map("webhook_circuit_states")
+}
+
+// ---------------------------------------------------------------------------
+// Webhook Delivery Attempt — per-attempt HTTP audit log
+// ---------------------------------------------------------------------------
+
+model WebhookDeliveryAttempt {
+  id              String   @id @default(uuid(7))
+  webhookId       String
+  organizationId  String
+  eventId         String
+  attemptNumber   Int
+  status          String
+  responseStatus  Int?
+  durationMs      Int
+  errorCode       String?
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  @@index([webhookId])
+  @@index([organizationId])
+  @@index([eventId])
+  @@map("webhook_delivery_attempts")
 }

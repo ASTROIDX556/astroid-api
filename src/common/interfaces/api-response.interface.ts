@@ -45,3 +45,29 @@ export class Paginated<T> {
     public readonly meta: PaginationMeta,
   ) {}
 }
+
+export interface CursorPaginationMeta extends ApiMeta {
+  cursor?: string;
+  hasNext: boolean;
+  limit: number;
+}
+
+export interface CursorPaginated<T> {
+  items: T[];
+  meta: CursorPaginationMeta;
+}
+
+/** RFC 9457 Problem Details response body. */
+export interface ProblemDetails {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+  instance?: string;
+  code: string;
+  requestId: string;
+  timestamp: string;
+  details?: unknown;
+}
+
+export const PROBLEM_JSON_CONTENT_TYPE = 'application/problem+json';

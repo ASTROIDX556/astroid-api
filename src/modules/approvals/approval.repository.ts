@@ -43,4 +43,27 @@ export class ApprovalRepository {
   updateProposalStatus(id: string, data: Prisma.ProposalUpdateInput): Promise<Proposal> {
     return this.prisma.proposal.update({ where: { id }, data });
   }
+
+  findPendingExpired(now: Date, limit: number) {
+    return this.prisma.proposal.findMany({
+      where: { status: 'PENDING', expiresAt: { lte: now } },
+      include: { approvals: true, transaction: true },
+      take: limit,
+    });
+  }
+
+  findPendingExpiredBefore(before: Date) {
+    return this.prisma.proposal.findMany({
+      where: { status: 'PENDING', expiresAt: { lte: before, not: null } },
+      include: { approvals: true, transaction: true },
+    });
+  }
+
+  async transitionStatus(id: string, from: string, to: string): Promise<boolean> {
+    const result = await this.prisma.proposal.updateMany({
+      where: { id, status: from as never },
+      data: { status: to as never },
+    });
+    return result.count > 0;
+  }
 }

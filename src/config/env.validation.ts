@@ -77,11 +77,21 @@ export const storageEnvSchema = z.object({
 export const queueEnvSchema = z.object({
   QUEUE_PREFIX: z.string().default('astroid'),
   QUEUE_CONCURRENCY: z.coerce.number().int().positive().default(5),
+  QUEUE_OBSERVABILITY_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  QUEUE_OBSERVABILITY_MAX_FAILED_JOBS: z.coerce.number().int().positive().default(100),
 });
 
 export const throttleEnvSchema = z.object({
   THROTTLE_AUTH_LIMIT: z.coerce.number().int().positive().default(10),
+  THROTTLE_AUTH_BURST: z.coerce.number().int().positive().default(5),
   THROTTLE_API_LIMIT: z.coerce.number().int().positive().default(120),
+  THROTTLE_API_BURST: z.coerce.number().int().positive().default(30),
+  THROTTLE_AGENT_LIMIT: z.coerce.number().int().positive().default(60),
+  THROTTLE_WEBHOOK_LIMIT: z.coerce.number().int().positive().default(60),
+  THROTTLE_WEBHOOK_BURST: z.coerce.number().int().positive().default(10),
   THROTTLE_TTL: z.coerce.number().int().positive().default(60),
 });
 
@@ -129,6 +139,107 @@ export const encryptionEnvSchema = z.object({
     ),
   ENCRYPTION_ALGORITHM: z.string().default('aes-256-gcm'),
 });
+
+export const auditPaginationEnvSchema = z.object({
+  AUDIT_DEFAULT_PAGE_LIMIT: z.coerce.number().int().positive().default(50),
+  AUDIT_MAX_PAGE_LIMIT: z.coerce.number().int().positive().default(500),
+});
+
+export const approvalEnvSchema = z.object({
+  APPROVAL_EXPIRY_INTERVAL_MS: z.coerce.number().int().positive().default(60000),
+  APPROVAL_EXPIRY_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+});
+
+export const auditEnvSchema = z.object({
+  AUDIT_ARCHIVE_CRON: z.string().default('0 2 * * *'),
+  AUDIT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  AUDIT_ARCHIVE_BATCH_SIZE: z.coerce.number().int().positive().default(1000),
+});
+
+export const balanceCacheEnvSchema = z.object({
+  BALANCE_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(30),
+  BALANCE_CACHE_STALE_SECONDS: z.coerce.number().int().positive().default(300),
+});
+
+export const budgetAlertEnvSchema = z.object({
+  BUDGET_ALERT_THRESHOLDS: z.string().default('50,80,90,95'),
+  BUDGET_ALERT_COOLDOWN_HOURS: z.coerce.number().int().positive().default(24),
+});
+
+export const budgetRolloverEnvSchema = z.object({
+  BUDGET_ROLLOVER_CRON: z.string().default('0 0 * * *'),
+  BUDGET_ROLLOVER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+});
+
+export const idempotencyEnvSchema = z.object({
+  IDEMPOTENCY_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+  IDEMPOTENCY_CLEANUP_CRON: z.string().default('0 3 * * *'),
+});
+
+export const priceOracleEnvSchema = z.object({
+  PRICE_ORACLE_URL: z.string().default('https://api.stellar.expert'),
+  PRICE_ORACLE_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+});
+
+export const shutdownEnvSchema = z.object({
+  SHUTDOWN_GRACE_PERIOD_MS: z.coerce.number().int().positive().default(30000),
+});
+
+export const walletReconciliationEnvSchema = z.object({
+  WALLET_RECONCILIATION_CRON: z.string().default('*/15 * * * *'),
+  WALLET_RECONCILIATION_BATCH_SIZE: z.coerce.number().int().positive().default(50),
+  WALLET_RECONCILIATION_DRIFT_THRESHOLD: z.coerce.number().default(0.0000001),
+});
+
+export const webhookEnvSchema = z.object({
+  WEBHOOK_MAX_RETRIES: z.coerce.number().int().positive().default(10),
+  WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  WEBHOOK_CIRCUIT_THRESHOLD: z.coerce.number().int().positive().default(5),
+  WEBHOOK_CIRCUIT_RESET_MS: z.coerce.number().int().positive().default(60000),
+});
+
+/** Sentinel value used in tests to identify an insecure default encryption key. */
+export const INSECURE_DEFAULT_ENCRYPTION_KEY =
+  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+/** Combined environment schema for full validation. */
+export const environmentSchema = appEnvSchema
+  .merge(databaseEnvSchema)
+  .merge(redisEnvSchema)
+  .merge(authEnvSchema)
+  .merge(stellarEnvSchema)
+  .merge(storageEnvSchema)
+  .merge(queueEnvSchema)
+  .merge(throttleEnvSchema)
+  .merge(rateLimitEnvSchema)
+  .merge(metricsEnvSchema)
+  .merge(encryptionEnvSchema);
+
+/** Error class for environment validation failures. */
+export class EnvironmentValidationError extends Error {
+  constructor(
+    message: string,
+    public readonly issues: Array<{ path: string; message: string }>,
+  ) {
+    super(message);
+    this.name = 'EnvironmentValidationError';
+  }
+}
+
+/** Asserts the full environment is valid, throwing EnvironmentValidationError if not. */
+export function assertValidEnvironment(env: NodeJS.ProcessEnv = process.env): void {
+  const result = environmentSchema.safeParse(env);
+  if (!result.success) {
+    const issues = result.error.issues.map((issue) => ({
+      path: issue.path.join('.'),
+      message: issue.message,
+    }));
+    throw new EnvironmentValidationError(
+      `Invalid environment configuration:\n${issues.map((i) => `  - ${i.path}: ${i.message}`).join('\n')}`,
+      issues,
+    );
+  }
+}
 
 /**
  * Validates a slice of the environment against a schema, throwing a readable

@@ -8,3 +8,10 @@ export const WEBHOOK_EVENT_ID_HEADER = 'x-astroid-event-id';
 export const WEBHOOK_DELIVERY_HEADER = 'x-astroid-delivery';
 export const WEBHOOK_EVENT_HEADER = 'x-astroid-event';
 export const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
+export const IDEMPOTENCY_REPLAYED_HEADER = 'idempotency-replayed';
+export const IDEMPOTENT_REPLAY_HEADER = 'idempotent-replay';
+
+export const RATE_LIMIT_LIMIT_HEADER = 'x-ratelimit-limit';
+export const RATE_LIMIT_REMAINING_HEADER = 'x-ratelimit-remaining';
+export const RATE_LIMIT_RESET_HEADER = 'x-ratelimit-reset';
+export const RETRY_AFTER_HEADER = 'retry-after';

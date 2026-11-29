@@ -25,11 +25,31 @@ export const Queues = {
   DeadLetter: 'dead-letter',
   /** Audit logs cleanup job. */
   AuditCleanup: 'audit-cleanup',
+  /** Audit log archival job. */
+  AuditArchive: 'audit-archive',
+  /** Idempotency records cleanup job. */
+  IdempotencyCleanup: 'idempotency-cleanup',
+  /** Approval expiry sweep job. */
+  ApprovalSweep: 'approval-sweep',
+  /** Budget rollover job. */
+  BudgetRollover: 'budget-rollover',
+  /** Wallet reconciliation job. */
+  WalletReconciliation: 'wallet-reconciliation',
 } as const;
 
 export type QueueName = (typeof Queues)[keyof typeof Queues];
 
 /** Standard payload stored when a job is dead-lettered. */
+/** Standard job metadata propagated through every queue job. */
+export interface QueueJobMetadata {
+  organizationId?: string;
+  correlationId?: string;
+  requestId?: string;
+  actorId?: string;
+  traceId?: string;
+  apiKeyId?: string;
+}
+
 export interface DlqJobData {
   /** Original queue the job originated from. */
   originalQueue: string;

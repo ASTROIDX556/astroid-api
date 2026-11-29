@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { PaginationMeta } from '../interfaces/api-response.interface';
 
+export const DEFAULT_PAGE_LIMIT = 20;
+export const MAX_PAGE_LIMIT = 100;
+
 /** Standard query parameters supported by every list endpoint. */
 export const paginationQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),

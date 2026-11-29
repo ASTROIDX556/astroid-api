@@ -2,7 +2,7 @@ import { SetMetadata } from '@nestjs/common';
 
 export const THROTTLE_TIER_KEY = 'astroid:throttleTier';
 
-export type ThrottleTier = 'auth' | 'api';
+export type ThrottleTier = 'auth' | 'api' | 'webhook';
 
 /**
  * Selects the rate-limit tier for a route. `auth` = 10/min, `api` = 120/min.

@@ -1,7 +1,24 @@
-import { ArgumentMetadata, Injectable, PipeTransform } from '@nestjs/common';
+import { ArgumentMetadata, HttpException, Injectable, PipeTransform } from '@nestjs/common';
 import { ZodType } from 'zod';
 import { ValidationException } from '../exceptions/domain.exception';
+import { ErrorCode } from '../constants/error-codes';
 import { formatZodError } from '../validators/zod-error';
+
+export type ValidationErrorItem = { field?: string; message: string; code?: string };
+
+/** An HttpException carrying a structured ZodValidationError response body. */
+export class ZodValidationException extends HttpException {
+  readonly code: string;
+  readonly errors: ValidationErrorItem[] | undefined;
+  readonly details: unknown;
+
+  constructor(message: string, details?: unknown) {
+    super({ code: ErrorCode.VALIDATION_ERROR, message, details }, 422);
+    this.code = ErrorCode.VALIDATION_ERROR;
+    this.details = details;
+    this.errors = Array.isArray(details) ? (details as ValidationErrorItem[]) : undefined;
+  }
+}
 
 /**
  * A pipe that validates and parses an incoming payload against a Zod schema.

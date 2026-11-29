@@ -123,6 +123,12 @@ export const policyConfigurationSchemaStrict = z
 
 export type PolicyConfiguration = z.infer<typeof policyConfigurationSchema>;
 
+export interface TransactionTransfer {
+  asset: string;
+  amount: number;
+  recipientAddress: string;
+}
+
 /** The transaction intent evaluated against policies. */
 export interface TransactionIntent {
   organizationId: string;
@@ -137,6 +143,10 @@ export interface TransactionIntent {
   spentToday?: number;
   spentThisWeek?: number;
   spentThisMonth?: number;
+  /** Multi-asset spend breakdown keyed by asset code. */
+  spentByAsset?: Record<string, number>;
+  /** Batch / multi-hop transfers in the same transaction. */
+  transfers?: TransactionTransfer[];
 }
 
 export interface PolicyViolation {

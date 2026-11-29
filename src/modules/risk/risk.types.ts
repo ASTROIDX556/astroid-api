@@ -21,6 +21,7 @@ export interface RiskFactorScore {
   weight: number;
   contribution: number;
   detail: string;
+  code?: string;
 }
 
 export interface RiskAssessment {
@@ -77,6 +78,16 @@ export interface RiskConfig {
   weights?: Partial<Record<string, number>>;
   /** Custom band thresholds: score <= lowMax → LOW, <= medMax → MEDIUM, <= highMax → HIGH, else CRITICAL. */
   bandThresholds?: { lowMax: number; medMax: number; highMax: number };
+  /** Score threshold below which a transaction can auto-execute without review. */
+  reviewThreshold?: number;
+  /** Score threshold at which a transaction is blocked outright. */
+  blockThreshold?: number;
+}
+
+export interface RiskAnalysisJobData {
+  transactionId: string;
+  organizationId?: string;
+  metadata?: Record<string, unknown>;
 }
 
 /** Default risk configuration used when no org/agent overrides exist. */

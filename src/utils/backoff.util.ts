@@ -52,3 +52,26 @@ export function exponentialBackoffWithJitter(
 export const webhookBackoffStrategy: BackoffStrategy = (attemptsMade) => {
   return exponentialBackoffWithJitter(attemptsMade + 1, DEFAULT_BASE_DELAY_MS, DEFAULT_JITTER_FACTOR);
 };
+
+/**
+ * Alias for exponentialBackoffWithJitter with the standard defaults, useful
+ * for callers that only need a single-argument delay calculation.
+ */
+export function jitteredBackoffDelay(
+  attempt: number,
+  baseDelay: number = DEFAULT_BASE_DELAY_MS,
+): number {
+  return exponentialBackoffWithJitter(attempt, baseDelay, DEFAULT_JITTER_FACTOR);
+}
+
+/**
+ * Factory that returns a BullMQ-compatible BackoffStrategy configured with
+ * the given base delay and jitter factor.
+ */
+export function createWebhookBackoffStrategy(
+  baseDelayMs: number = DEFAULT_BASE_DELAY_MS,
+  jitterFactor: number = DEFAULT_JITTER_FACTOR,
+): BackoffStrategy {
+  return (attemptsMade) =>
+    exponentialBackoffWithJitter(attemptsMade + 1, baseDelayMs, jitterFactor);
+}

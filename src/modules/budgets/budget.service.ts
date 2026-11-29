@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Budget, Prisma } from '@prisma/client';
+import { Budget, BudgetReservation, Prisma } from '@prisma/client';
 import { BudgetRepository } from './budget.repository';
 import { AllocateBudgetInput, CreateBudgetInput, UpdateBudgetInput } from './budget.dto';
 import {
@@ -241,6 +241,45 @@ export class BudgetService {
       { organizationId, actorId, aggregateType: 'budget', aggregateId: id },
     );
     return { id, deleted: true };
+  }
+
+  async reserveAtomic(
+    organizationId: string,
+    budgetId: string,
+    amount: number,
+    now: Date,
+  ): Promise<BudgetReservation> {
+    if (amount <= 0) {
+      throw new ConflictException('Reservation amount must be positive');
+    }
+    try {
+      return await this.repository.createReservation(organizationId, budgetId, new Decimal(amount), now);
+    } catch (error: unknown) {
+      const err = error as Error;
+      if (err.message?.includes('not found')) throw new NotFoundException('Budget', budgetId);
+      if (err.message?.includes('BudgetExceeded')) throw new BudgetExceededException('Budget limit exceeded');
+      throw error;
+    }
+  }
+
+  async release(organizationId: string, reservationId: string): Promise<void> {
+    await this.repository.releaseReservation(reservationId);
+  }
+
+  async assertAgentBudgetWithinLimit(
+    organizationId: string,
+    agentId: string,
+    amount: number,
+  ): Promise<void> {
+    const budgets = await this.repository.findEnabledByAgentId(agentId);
+    for (const budget of budgets) {
+      const rem = remaining(budget);
+      if (new Decimal(amount).greaterThan(rem)) {
+        throw new BudgetExceededException(
+          `Amount ${amount} exceeds remaining budget ${rem.toFixed(7)} for agent ${agentId}`,
+        );
+      }
+    }
   }
 }
 

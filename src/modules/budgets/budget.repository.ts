@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Budget, Prisma } from '@prisma/client';
+import { Budget, BudgetReservation, Prisma, ReservationStatus } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { PrismaPagination } from '../../common/helpers/pagination';
 
@@ -76,5 +76,48 @@ export class BudgetRepository {
     return client.budget.findMany({
       where: { agentId, enabled: true, deletedAt: null },
     });
+  }
+
+  async createReservation(
+    organizationId: string,
+    budgetId: string,
+    amount: Prisma.Decimal,
+    now: Date,
+  ): Promise<BudgetReservation> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Budget[]>`SELECT * FROM "budgets" WHERE id = ${budgetId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+      if (!rows || rows.length === 0) throw new Error(`Budget '${budgetId}' not found`);
+      const budget = rows[0];
+      const spentAfter = new Prisma.Decimal(budget.spent).plus(amount);
+      if (spentAfter.greaterThan(new Prisma.Decimal(budget.limitAmount))) {
+        throw new Error('BudgetExceeded');
+      }
+      await tx.budget.update({ where: { id: budgetId }, data: { spent: spentAfter } });
+      return tx.budgetReservation.create({
+        data: { budgetId, organizationId, amount, status: ReservationStatus.PENDING, createdAt: now },
+      });
+    });
+  }
+
+  async settleReservation(id: string, amount: Prisma.Decimal): Promise<void> {
+    await this.prisma.budgetReservation.updateMany({
+      where: { id, status: ReservationStatus.PENDING },
+      data: { status: ReservationStatus.SETTLED },
+    });
+  }
+
+  async releaseReservation(id: string): Promise<void> {
+    const reservation = await this.prisma.budgetReservation.findUnique({ where: { id } });
+    if (!reservation || reservation.status !== ReservationStatus.PENDING) return;
+    await this.prisma.$transaction([
+      this.prisma.budget.update({
+        where: { id: reservation.budgetId },
+        data: { spent: { decrement: reservation.amount } },
+      }),
+      this.prisma.budgetReservation.update({
+        where: { id },
+        data: { status: ReservationStatus.RELEASED },
+      }),
+    ]);
   }
 }

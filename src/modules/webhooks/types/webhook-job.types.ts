@@ -10,6 +10,9 @@ export interface WebhookJobData {
   eventName: string;
   payload: unknown;
   eventId: string;
+  metadata?: Record<string, unknown>;
+  attemptNumber?: number;
+  deliveryId?: string;
 }
 
 export interface WebhookJobResult {

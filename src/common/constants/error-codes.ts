@@ -40,10 +40,33 @@ export enum ErrorCode {
 
   // Idempotency
   IDEMPOTENCY_KEY_MISMATCH = 'IDEMPOTENCY_KEY_MISMATCH',
+  IDEMPOTENCY_KEY_IN_FLIGHT = 'IDEMPOTENCY_KEY_IN_FLIGHT',
 
   // Resilience
   CIRCUIT_OPEN = 'CIRCUIT_OPEN',
   LOCK_ACQUISITION_FAILED = 'LOCK_ACQUISITION_FAILED',
+
+  // Database
+  DATABASE_UNAVAILABLE = 'DATABASE_UNAVAILABLE',
+
+  // Soroban / smart contracts
+  SOROBAN_UNAVAILABLE = 'SOROBAN_UNAVAILABLE',
+  SOROBAN_REQUEST_REJECTED = 'SOROBAN_REQUEST_REJECTED',
+  CONTRACT_PANIC = 'CONTRACT_PANIC',
+  CONTRACT_REVERTED = 'CONTRACT_REVERTED',
+  SIMULATION_FAILED = 'SIMULATION_FAILED',
+
+  // Rate limiting
+  RATE_LIMIT_UNAVAILABLE = 'RATE_LIMIT_UNAVAILABLE',
+
+  // Approvals
+  INVALID_PROPOSAL_TRANSITION = 'INVALID_PROPOSAL_TRANSITION',
+
+  // Pricing
+  PRICE_UNAVAILABLE = 'PRICE_UNAVAILABLE',
+
+  // Generic service
+  SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
 }
 
 /** HTTP status codes paired with the domain error codes above. */
@@ -78,4 +101,67 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.IDEMPOTENCY_KEY_MISMATCH]: 422,
   [ErrorCode.CIRCUIT_OPEN]: 503,
   [ErrorCode.LOCK_ACQUISITION_FAILED]: 409,
+  [ErrorCode.IDEMPOTENCY_KEY_IN_FLIGHT]: 409,
+  [ErrorCode.DATABASE_UNAVAILABLE]: 503,
+  [ErrorCode.SOROBAN_UNAVAILABLE]: 503,
+  [ErrorCode.SOROBAN_REQUEST_REJECTED]: 422,
+  [ErrorCode.CONTRACT_PANIC]: 422,
+  [ErrorCode.CONTRACT_REVERTED]: 422,
+  [ErrorCode.SIMULATION_FAILED]: 422,
+  [ErrorCode.RATE_LIMIT_UNAVAILABLE]: 503,
+  [ErrorCode.INVALID_PROPOSAL_TRANSITION]: 409,
+  [ErrorCode.PRICE_UNAVAILABLE]: 503,
+  [ErrorCode.SERVICE_UNAVAILABLE]: 503,
 };
+
+/** Human-readable titles for each error code (used in RFC 9457 problem details). */
+export const ERROR_TITLE: Record<ErrorCode, string> = {
+  [ErrorCode.INTERNAL_ERROR]: 'Internal Server Error',
+  [ErrorCode.VALIDATION_ERROR]: 'Validation Error',
+  [ErrorCode.NOT_FOUND]: 'Not Found',
+  [ErrorCode.CONFLICT]: 'Conflict',
+  [ErrorCode.BAD_REQUEST]: 'Bad Request',
+  [ErrorCode.RATE_LIMITED]: 'Too Many Requests',
+  [ErrorCode.NOT_IMPLEMENTED]: 'Not Implemented',
+  [ErrorCode.UNAUTHORIZED]: 'Unauthorized',
+  [ErrorCode.FORBIDDEN]: 'Forbidden',
+  [ErrorCode.INVALID_CREDENTIALS]: 'Invalid Credentials',
+  [ErrorCode.TOKEN_EXPIRED]: 'Token Expired',
+  [ErrorCode.INVALID_TOKEN]: 'Invalid Token',
+  [ErrorCode.SESSION_REVOKED]: 'Session Revoked',
+  [ErrorCode.POLICY_VIOLATION]: 'Policy Violation',
+  [ErrorCode.BUDGET_EXCEEDED]: 'Budget Exceeded',
+  [ErrorCode.INSUFFICIENT_FUNDS]: 'Insufficient Funds',
+  [ErrorCode.RISK_TOO_HIGH]: 'Risk Too High',
+  [ErrorCode.APPROVAL_REQUIRED]: 'Approval Required',
+  [ErrorCode.PROPOSAL_EXPIRED]: 'Proposal Expired',
+  [ErrorCode.PROPOSAL_NOT_PENDING]: 'Proposal Not Pending',
+  [ErrorCode.WALLET_FROZEN]: 'Wallet Frozen',
+  [ErrorCode.AGENT_NOT_ACTIVE]: 'Agent Not Active',
+  [ErrorCode.EMERGENCY_LOCK]: 'Emergency Lock',
+  [ErrorCode.VELOCITY_LIMIT_EXCEEDED]: 'Velocity Limit Exceeded',
+  [ErrorCode.STELLAR_ERROR]: 'Stellar Error',
+  [ErrorCode.INVALID_STELLAR_ADDRESS]: 'Invalid Stellar Address',
+  [ErrorCode.INVALID_STELLAR_TRANSACTION]: 'Invalid Stellar Transaction',
+  [ErrorCode.IDEMPOTENCY_KEY_MISMATCH]: 'Idempotency Key Mismatch',
+  [ErrorCode.IDEMPOTENCY_KEY_IN_FLIGHT]: 'Idempotency Key In Flight',
+  [ErrorCode.CIRCUIT_OPEN]: 'Circuit Open',
+  [ErrorCode.LOCK_ACQUISITION_FAILED]: 'Lock Acquisition Failed',
+  [ErrorCode.DATABASE_UNAVAILABLE]: 'Database Unavailable',
+  [ErrorCode.SOROBAN_UNAVAILABLE]: 'Soroban RPC Unavailable',
+  [ErrorCode.SOROBAN_REQUEST_REJECTED]: 'Soroban Request Rejected',
+  [ErrorCode.CONTRACT_PANIC]: 'Contract Panic',
+  [ErrorCode.CONTRACT_REVERTED]: 'Contract Reverted',
+  [ErrorCode.SIMULATION_FAILED]: 'Simulation Failed',
+  [ErrorCode.RATE_LIMIT_UNAVAILABLE]: 'Rate Limit Service Unavailable',
+  [ErrorCode.INVALID_PROPOSAL_TRANSITION]: 'Invalid Proposal Transition',
+  [ErrorCode.PRICE_UNAVAILABLE]: 'Price Unavailable',
+  [ErrorCode.SERVICE_UNAVAILABLE]: 'Service Unavailable',
+};
+
+const PROBLEM_TYPE_BASE = 'https://errors.astroid.dev/';
+
+/** Returns the RFC 9457 `type` URI for a given error code. */
+export function problemTypeFor(code: ErrorCode): string {
+  return `${PROBLEM_TYPE_BASE}${code.toLowerCase().replace(/_/g, '-')}`;
+}

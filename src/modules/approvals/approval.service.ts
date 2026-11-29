@@ -125,4 +125,66 @@ export class ApprovalService {
 
     return this.getOrThrow(organizationId, proposalId);
   }
+
+  async sweepExpired(batchSize = 100): Promise<{ scanned: number; expired: number }> {
+    const now = new Date();
+    const proposals = await this.repository.findPendingExpired(now, batchSize);
+    let expired = 0;
+    for (const proposal of proposals) {
+      const moved = await this.repository.transitionStatus(
+        proposal.id,
+        ProposalStatus.PENDING,
+        ProposalStatus.EXPIRED,
+      );
+      if (!moved) continue;
+      expired++;
+      await this.transactions.cancel(proposal.organizationId, 'system:approval-sweep', proposal.transactionId);
+      await this.eventBus.emit(
+        DomainEventName.ProposalExpired,
+        { proposalId: proposal.id, transactionId: proposal.transactionId },
+        { organizationId: proposal.organizationId, aggregateType: 'proposal', aggregateId: proposal.id },
+      );
+    }
+    return { scanned: proposals.length, expired };
+  }
+
+  async expireStale(now: Date): Promise<{ expired: number; proposalIds: string[] }> {
+    const proposals = await this.repository.findPendingExpiredBefore(now);
+    const proposalIds: string[] = [];
+    for (const proposal of proposals) {
+      const moved = await this.repository.transitionStatus(
+        proposal.id,
+        ProposalStatus.PENDING,
+        ProposalStatus.EXPIRED,
+      );
+      if (!moved) continue;
+      proposalIds.push(proposal.id);
+      await this.eventBus.emit(
+        DomainEventName.ProposalExpired,
+        { proposalId: proposal.id, transactionId: proposal.transactionId },
+        { organizationId: proposal.organizationId, aggregateType: 'proposal', aggregateId: proposal.id },
+      );
+    }
+    return { expired: proposalIds.length, proposalIds };
+  }
+
+  async expireById(organizationId: string, proposalId: string): Promise<boolean> {
+    const proposal = await this.repository.findById(organizationId, proposalId);
+    if (!proposal) return false;
+    if (proposal.status !== ProposalStatus.PENDING) return false;
+    if (!proposal.expiresAt || proposal.expiresAt.getTime() > Date.now()) return false;
+    const moved = await this.repository.transitionStatus(
+      proposalId,
+      ProposalStatus.PENDING,
+      ProposalStatus.EXPIRED,
+    );
+    if (!moved) return false;
+    await this.transactions.cancel(organizationId, 'system:approval-expiry', proposal.transactionId);
+    await this.eventBus.emit(
+      DomainEventName.ProposalExpired,
+      { proposalId, transactionId: proposal.transactionId },
+      { organizationId, actorId: 'system:approval-expiry', aggregateType: 'proposal', aggregateId: proposalId },
+    );
+    return true;
+  }
 }

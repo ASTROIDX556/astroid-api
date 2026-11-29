@@ -116,3 +116,21 @@ export class LockNotAcquiredException extends DomainException {
     );
   }
 }
+
+export class ContractPanicException extends DomainException {
+  constructor(message: string, details?: unknown) {
+    super(ErrorCode.CONTRACT_PANIC, message, details);
+  }
+}
+
+export class ContractRevertedException extends DomainException {
+  constructor(message: string, details?: unknown) {
+    super(ErrorCode.CONTRACT_REVERTED, message, details);
+  }
+}
+
+export class InsufficientFundsException extends DomainException {
+  constructor(message = 'Insufficient funds', details?: unknown) {
+    super(ErrorCode.INSUFFICIENT_FUNDS, message, details);
+  }
+}

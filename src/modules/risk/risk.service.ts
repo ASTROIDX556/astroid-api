@@ -53,4 +53,12 @@ export class RiskService {
   ): RiskAssessment {
     return this.engine.assess(input, config, rules);
   }
+
+  async handleTransactionCreated(payload: { transactionId: string; organizationId?: string }): Promise<void> {
+    // No-op stub: concrete implementation in a worker/listener
+  }
+
+  async evaluateQueuedTransaction(transactionId: string): Promise<void> {
+    // No-op stub: concrete implementation in a worker/processor
+  }
 }

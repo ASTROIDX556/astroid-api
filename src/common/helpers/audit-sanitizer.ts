@@ -63,3 +63,36 @@ export function sanitizeAuditPayload<T>(data: T): T {
 
   return data;
 }
+
+const REDACT_PATTERNS = [
+  // Stellar secret seeds (S + 55 uppercase base32 chars)
+  /\bS[A-Z2-7]{55}\b/g,
+  // Bearer / basic auth credentials
+  /Bearer\s+\S+/gi,
+  /basic\s+[A-Za-z0-9+/]+=*/gi,
+  // Credentials embedded in connection URLs
+  /\/\/[^@\s]+@/g,
+];
+
+/** Scrubs sensitive string patterns (seeds, tokens, URLs with creds) in-place. */
+export function redactSensitiveText(input: string): string {
+  let result = input;
+  for (const pattern of REDACT_PATTERNS) {
+    result = result.replace(pattern, (match) => {
+      if (/bearer\s+/i.test(match)) return 'Bearer [REDACTED]';
+      if (/basic\s+/i.test(match)) return 'basic [REDACTED]';
+      if (match.startsWith('//')) return '//<credentials>@';
+      return REDACTED;
+    });
+  }
+  return result;
+}
+
+/** Sanitizes an array of logger arguments, redacting secrets from strings. */
+export function sanitizeLogArguments(args: unknown[]): unknown[] {
+  return args.map((arg) => {
+    if (typeof arg === 'string') return redactSensitiveText(arg);
+    if (typeof arg === 'object' && arg !== null) return sanitizeAuditPayload(arg);
+    return arg;
+  });
+}

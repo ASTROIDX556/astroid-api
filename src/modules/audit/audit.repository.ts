@@ -16,6 +16,9 @@ export interface CreateAuditLogData {
   requestId?: string | null;
   previousHash?: string | null;
   hash?: string | null;
+  createdAt?: Date;
+  sourceEventId?: string | null;
+  prevHash?: string | null;
 }
 
 /** Persistence for the append-only audit log. Writes and reads only — no updates. */
@@ -74,5 +77,30 @@ export class AuditRepository {
 
   findById(organizationId: string, id: string) {
     return this.prisma.auditLog.findFirst({ where: { id, organizationId } });
+  }
+
+  async findPage(
+    where: Prisma.AuditLogWhereInput,
+    cursor?: { createdAt: Date; id: string },
+    limit = 20,
+    direction: 'asc' | 'desc' = 'desc',
+  ) {
+    const isDesc = direction === 'desc';
+    const cursorCondition = cursor
+      ? {
+          OR: [
+            { createdAt: isDesc ? { lt: cursor.createdAt } : { gt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, id: isDesc ? { lt: cursor.id } : { gt: cursor.id } },
+          ],
+        }
+      : undefined;
+
+    return this.prisma.auditLog.findMany({
+      where: cursorCondition ? { AND: [where, cursorCondition] } : where,
+      take: limit,
+      orderBy: isDesc
+        ? [{ createdAt: 'desc' }, { id: 'desc' }]
+        : [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
   }
 }

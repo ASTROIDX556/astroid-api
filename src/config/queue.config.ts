@@ -9,6 +9,11 @@ export type QueueConfig = {
     apiLimit: number;
     ttl: number;
   };
+  webhookDeliveryMaxAttempts?: number;
+  webhookRetryDelayMs?: number;
+  webhookHttpTimeoutMs?: number;
+  webhookFailedJobRetentionSeconds?: number;
+  webhookDeadLetterRetentionSeconds?: number;
 };
 
 export const queueConfig = registerAs('queue', (): QueueConfig => {

@@ -27,3 +27,19 @@ export function clamp(value: number, min: number, max: number): number {
 export function toDecimalString(value: number): string {
   return toStellarPrecision(value).toFixed(7);
 }
+
+/** Number of stroops in one unit (1 XLM = 10,000,000 stroops). */
+export const STROOPS_PER_UNIT = 10_000_000;
+
+/** One stroop in XLM units. */
+export const ONE_STROOP = 1 / STROOPS_PER_UNIT;
+
+/** Converts a stroop integer amount to XLM units. */
+export function fromStroops(stroops: number | bigint): number {
+  return Number(stroops) / STROOPS_PER_UNIT;
+}
+
+/** Converts an XLM amount to stroops (integer). */
+export function toStroops(amount: number): number {
+  return Math.round(amount * STROOPS_PER_UNIT);
+}
