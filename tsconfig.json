@@ -25,6 +25,7 @@
     "exactOptionalPropertyTypes": false,
     "resolveJsonModule": true,
     "moduleResolution": "node",
+    "ignoreDeprecations": "5.0",
     "paths": {
       "@app/*": ["src/*"],
       "@common/*": ["src/common/*"],
