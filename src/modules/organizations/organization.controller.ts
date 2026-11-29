@@ -2,15 +2,15 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import {
   ApiOperation,
   ApiTags,
-  ApiBearerAuth,
-  ApiResponse,
   ApiParam,
   ApiBody,
-  ApiQuery,
 } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { OrganizationService } from './organization.service';
 import {
+  OrganizationMemberDto,
+  OrganizationResponseDto,
+  MemberRemovedDto,
   inviteMemberSchema,
   InviteMemberInput,
   InviteMemberDto,
@@ -27,10 +27,15 @@ import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PaginationQuery, paginationQuerySchema } from '../../common/helpers/pagination';
+import { ApiPaginationQuery } from '../../common/decorators/api-pagination-query.decorator';
+import { ApiEnvelope, ApiPaginatedEnvelope } from '../../common/decorators/api-envelope.decorator';
+import { ApiErrorResponses } from '../../common/decorators/api-error-responses.decorator';
+import { ApiAuthenticated } from '../../common/decorators/api-authenticated.decorator';
 
 @ApiTags('organizations')
-@ApiBearerAuth('access-token')
+@ApiAuthenticated()
 @Controller('organizations')
+@ApiErrorResponses({ unauthorized: true, forbidden: true, tooManyRequests: true, serverError: true })
 export class OrganizationController {
   constructor(private readonly organizationService: OrganizationService) {}
 
@@ -39,9 +44,8 @@ export class OrganizationController {
     summary: 'Get the current organization',
     description: 'Returns the organization details for the authenticated user.',
   })
-  @ApiResponse({ status: 200, description: 'Organization details' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
-  @ApiResponse({ status: 404, description: 'Organization not found' })
+  @ApiEnvelope(OrganizationResponseDto, { description: 'Organization details' })
+  @ApiErrorResponses({ unauthorized: true, notFound: true, serverError: true })
   getCurrent(@CurrentUser('organizationId') organizationId: string) {
     return this.organizationService.getCurrent(organizationId);
   }
@@ -54,10 +58,13 @@ export class OrganizationController {
     description: 'Partial update of organization fields (name, settings, etc.).',
   })
   @ApiBody({ type: UpdateOrganizationDto })
-  @ApiResponse({ status: 200, description: 'Organization updated successfully' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions (requires OWNER or ADMIN)' })
+  @ApiEnvelope(OrganizationResponseDto, { description: 'Organization updated successfully' })
+  @ApiErrorResponses({
+    validation: true,
+    unauthorized: true,
+    forbidden: 'Insufficient permissions (requires OWNER or ADMIN)',
+    serverError: true,
+  })
   updateCurrent(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(updateOrganizationSchema)) body: UpdateOrganizationInput,
@@ -70,10 +77,9 @@ export class OrganizationController {
     summary: 'List organization members',
     description: 'Returns a paginated list of members in the current organization.',
   })
-  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
-  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (default: 20)' })
-  @ApiResponse({ status: 200, description: 'Paginated list of members' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
+  @ApiPaginationQuery()
+  @ApiPaginatedEnvelope(OrganizationMemberDto, { description: 'Paginated list of members' })
+  @ApiErrorResponses({ unauthorized: true, serverError: true })
   listMembers(
     @CurrentUser('organizationId') organizationId: string,
     @Query(new ZodValidationPipe(paginationQuerySchema)) query: PaginationQuery,
@@ -90,11 +96,14 @@ export class OrganizationController {
       'Sends an invitation to join the organization. The invited user will receive an email with an activation link.',
   })
   @ApiBody({ type: InviteMemberDto })
-  @ApiResponse({ status: 201, description: 'Invitation sent successfully' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions (requires OWNER or ADMIN)' })
-  @ApiResponse({ status: 409, description: 'User already a member of this organization' })
+  @ApiEnvelope(OrganizationMemberDto, { status: 201, description: 'Invitation sent successfully' })
+  @ApiErrorResponses({
+    validation: true,
+    unauthorized: true,
+    forbidden: 'Insufficient permissions (requires OWNER or ADMIN)',
+    conflict: 'User already a member of this organization',
+    serverError: true,
+  })
   inviteMember(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(inviteMemberSchema)) body: InviteMemberInput,
@@ -112,11 +121,14 @@ export class OrganizationController {
   })
   @ApiParam({ name: 'id', description: 'Member UUID', example: '018f0a1b-...' })
   @ApiBody({ type: UpdateMemberDto })
-  @ApiResponse({ status: 200, description: 'Member updated successfully' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  @ApiResponse({ status: 404, description: 'Member not found' })
+  @ApiEnvelope(OrganizationMemberDto, { description: 'Member updated successfully' })
+  @ApiErrorResponses({
+    validation: true,
+    unauthorized: true,
+    forbidden: true,
+    notFound: true,
+    serverError: true,
+  })
   updateMember(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
@@ -134,10 +146,13 @@ export class OrganizationController {
       'Soft-deletes a member from the organization. The member record is retained for audit purposes.',
   })
   @ApiParam({ name: 'id', description: 'Member UUID', example: '018f0a1b-...' })
-  @ApiResponse({ status: 200, description: 'Member removed successfully' })
-  @ApiResponse({ status: 401, description: 'Not authenticated' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  @ApiResponse({ status: 404, description: 'Member not found' })
+  @ApiEnvelope(MemberRemovedDto, { description: 'Member removed successfully' })
+  @ApiErrorResponses({
+    unauthorized: true,
+    forbidden: true,
+    notFound: true,
+    serverError: true,
+  })
   removeMember(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.organizationService.removeMember(user.organizationId, user.id, id);
   }

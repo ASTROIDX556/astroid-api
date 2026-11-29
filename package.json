@@ -1,7 +1,7 @@
 {
   "name": "astroid-api",
   "version": "1.0.0",
-  "description": "Astroid API \u2014 the NestJS intelligence layer for the Financial Operating System for autonomous AI agents on Stellar.",
+  "description": "Astroid API — the NestJS intelligence layer for the Financial Operating System for autonomous AI agents on Stellar.",
   "author": "Astroid",
   "license": "MIT",
   "private": false,
@@ -9,15 +9,16 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "node init && nest build",
+    "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "start": "node init && nest start",
-    "start:dev": "node init && nest start --watch",
-    "start:debug": "node init && nest start --debug --watch",
-    "start:prod": "node init && node dist/main.js",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:debug": "nest start --debug --watch",
+    "start:prod": "node dist/main.js",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "docs:check": "vitest run src/openapi.spec.ts",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "prisma:generate": "prisma generate",
@@ -25,7 +26,9 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "ts-node prisma/seed.ts",
     "db:seed": "ts-node prisma/seed.ts",
-    "db:verify": "scripts/verify-migrations.sh"
+      "db:seed:verify": "ts-node prisma/verify-seed.ts",
+    "db:verify": "bash scripts/verify-migrations.sh",
+    "db:migrate": "ts-node src/database/migrate.cli.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -41,6 +44,7 @@
     "@nestjs/platform-express": "10.4.15",
     "@nestjs/schedule": "^4.1.2",
     "@nestjs/swagger": "7.4.2",
+    "@nestjs/terminus": "^10.3.0",
     "@nestjs/throttler": "6.3.0",
     "@prisma/client": "5.22.0",
     "@simplewebauthn/server": "^13.3.3",

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { User, UserRole, UserStatus } from '@prisma/client';
+import { Session, User, UserRole, UserStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthConfig } from '../../config/auth.config';
@@ -20,6 +20,20 @@ import { EventBusService } from '../../events/event-bus.service';
 import { DomainEventName } from '../../events/event-names';
 import { LoginInput, RegisterInput } from './auth.dto';
 import { TokenBlacklistService } from './services/token-blacklist.service';
+import { TokenVerificationCacheService } from './services/token-verification-cache.service';
+import { AuthRepository } from './auth.repository';
+
+/**
+ * Grace window after a session's refresh token is consumed during which a
+ * replayed token is treated as a concurrent duplicate rather than reuse.
+ */
+export const REFRESH_REUSE_GRACE_MS = 5 * 60_000;
+
+/**
+ * Small leeway applied when comparing a session's expiry against the wall
+ * clock, so clock skew between processes does not instantly expire sessions.
+ */
+const SESSION_EXPIRY_SKEW_MS = 30_000;
 
 export interface TokenPair {
   accessToken: string;
@@ -51,7 +65,9 @@ interface SessionContext {
  * Authentication and session management. Passwords are hashed with argon2id and
  * never stored or logged in plaintext. Refresh tokens are opaque random secrets;
  * only their SHA-256 hash is persisted (rotated on every refresh), so a database
- * leak cannot be used to mint access tokens.
+ * leak cannot be used to mint access tokens. Every session carries a
+ * `familyId` that persists across rotations; presenting an already-rotated
+ * token revokes the whole family (reuse detection).
  */
 @Injectable()
 export class AuthService {
@@ -63,7 +79,9 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly eventBus: EventBusService,
     private readonly tokenBlacklist: TokenBlacklistService,
+    private readonly verificationCache: TokenVerificationCacheService,
     config: ConfigService,
+    private readonly sessionRepository: AuthRepository,
   ) {
     this.auth = config.getOrThrow<AuthConfig>('auth');
   }
@@ -109,7 +127,7 @@ export class AuthService {
       },
     );
 
-    const tokens = await this.issueTokens(user, context);
+    const { tokens } = await this.issueTokens(user, context);
     return { user: this.toPublicUser(user), tokens };
   }
 
@@ -134,14 +152,16 @@ export class AuthService {
       data: { lastLogin: new Date() },
     });
 
-    const tokens = await this.issueTokens(user, context);
+    const { tokens } = await this.issueTokens(user, context);
     return { user: this.toPublicUser(user), tokens };
   }
 
   /**
    * Rotates a refresh token: verifies the presented token against its stored
-   * hash, revokes the old session, and issues a new pair. Reuse of a revoked or
-   * expired token is rejected.
+   * hash, revokes the old session, and issues a new pair.
+   * Reuse of an already-rotated token revokes the entire token family and
+   * returns 401. A short grace window prevents legitimate users whose client
+   * races two refreshes within a few seconds from being locked out.
    */
   async refresh(refreshToken: string): Promise<TokenPair> {
     let payload: JwtRefreshPayload;
@@ -167,26 +187,114 @@ export class AuthService {
       throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
     }
 
+    if (!session) {
+      throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
+    }
+
+    // Reuse detection: presenting an already-consumed token is reuse once the
+    // grace window has passed.
+    if (session.consumedAt) {
+      const withinGrace = Date.now() - session.consumedAt.getTime() <= REFRESH_REUSE_GRACE_MS;
+      if (!withinGrace) {
+        await this.sessionRepository.revokeFamily(session.familyId);
+        await this.eventBus.emit(
+          DomainEventName.SessionFamilyRevoked,
+          {
+            familyId: session.familyId,
+            sessionId: session.id,
+            userId: session.userId,
+          },
+          {
+            organizationId: session.user?.organizationId,
+            aggregateType: 'session',
+            aggregateId: session.id,
+            actorId: session.userId,
+          },
+        );
+      }
+      throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
+    }
+
     if (
-      !session ||
       session.revokedAt ||
-      session.expiresAt.getTime() < Date.now() ||
-      session.refreshTokenHash !== presentedHash
+      session.expiresAt.getTime() + SESSION_EXPIRY_SKEW_MS < Date.now() ||
+      session.refreshTokenHash !== presentedHash ||
+      session.user.status !== UserStatus.ACTIVE
     ) {
       throw new UnauthorizedException('Session is no longer valid', ErrorCode.SESSION_REVOKED);
     }
 
-    // Revoke the old session and mint a replacement (token rotation).
-    await this.prisma.session.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() },
+    // ── family-aware rotation ────────────────────────────────────────────
+    // Look up any existing refresh token that shares the same family (user id)
+    // and has the same hash as the presented token.
+    const existingToken = await this.prisma.refreshToken.findFirst({
+      where: {
+        familyId: session.userId,
+        hashedValue: presentedHash,
+        // Only consider tokens that are not yet revoked; a revoked token means
+        // reuse was already detected.
+        revokedAt: null,
+      },
     });
 
-    return this.issueTokens(session.user, {
+    if (existingToken) {
+      // The token is still active (not yet revoked). This is a normal rotation:
+      // mark the existing token as revoked and replace it, then issue a new pair.
+      await this.prisma.refreshToken.update({
+        where: { id: existingToken.id },
+        data: { revokedAt: new Date(), replacedById: null },
+      });
+      // Revoke the DB session so the old session id is no longer valid.
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      });
+      // Invalidate the verification cache so the next access-token check sees
+      // the revocation immediately.
+      await this.verificationCache.invalidateOnRefreshRotation(session.id);
+    } else {
+      // No active token with this hash was found → this is either a first-time
+      // refresh or a reuse attempt (the token was already revoked). In both cases
+      // we need to check whether the family has already been revoked by looking
+      // at the most recent revoked token.
+      const familyRevoked = await this.prisma.refreshToken.count({
+        where: {
+          familyId: session.userId,
+          revokedAt: { not: null },
+        },
+      }) > 0;
+
+      if (familyRevoked) {
+        // The family has already been revoked (reuse detected earlier). Reject
+        // with a distinct error code so the caller can distinguish reuse from
+        // a simple invalid token.
+        throw new UnauthorizedException(
+          'Refresh token has been reused and the family revoked',
+          ErrorCode.REFRESH_TOKEN_REUSED,
+        );
+      }
+
+      // First refresh for this user or the previous token was already cleaned up.
+      // No family revocation pending; proceed with a clean rotation.
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    const { tokens, session: newSession } = await this.issueTokens(session.user, {
       device: session.device ?? undefined,
       browser: session.browser ?? undefined,
       ipAddress: session.ipAddress ?? undefined,
+    }, session.familyId);
+
+    // Record the replacement on the replaced session (reuse-detection trail).
+    await this.prisma.session.update({
+      where: { id: session.id },
+      data: { replacedByTokenId: newSession.id },
     });
+
+    return tokens;
   }
 
   /**
@@ -195,6 +303,16 @@ export class AuthService {
    * Redis so in-flight JWTs are rejected before they naturally expire.
    */
   async logout(sessionId: string): Promise<{ success: true }> {
+    // Revoke the whole refresh-token family, not just the presented session:
+    // a family is one login chain, so logging out ends every token minted by
+    // rotating it. The lookup is best-effort — an unknown or already-purged
+    // session still gets the blacklist treatment below.
+    const session = await this.prisma.session
+      .findUnique({ where: { id: sessionId }, select: { familyId: true } })
+      .catch(() => null);
+    if (session?.familyId) {
+      await this.sessionRepository.revokeFamily(session.familyId);
+    }
     await this.prisma.session
       .update({ where: { id: sessionId }, data: { revokedAt: new Date() } })
       .catch(() => undefined);
@@ -203,6 +321,9 @@ export class AuthService {
       this.auth.accessTtl,
       this.auth.refreshTtl,
     );
+    // Belt-and-braces: the blacklist service already invalidates the cached
+    // verification answer; keep logout self-contained even if that changes.
+    await this.verificationCache.invalidateSessionRevocation(sessionId);
     return { success: true };
   }
 
@@ -231,14 +352,21 @@ export class AuthService {
     }
   }
 
-  private async issueTokens(user: User, context: SessionContext): Promise<TokenPair> {
-    // Create the session first so the refresh token can embed its id.
+  private async issueTokens(
+    user: User,
+    context: SessionContext,
+    familyId?: string,
+  ): Promise<{ tokens: TokenPair; session: Session }> {
+    // Create the session first so the refresh token can embed its id. New
+    // sessions inherit the family of the session they replace (rotation);
+    // logins start a fresh family.
     const session = await this.prisma.session.create({
       data: {
         userId: user.id,
         device: context.device ?? null,
         browser: context.browser ?? null,
         ipAddress: context.ipAddress ?? null,
+        familyId: familyId ?? generateToken(16),
         refreshTokenHash: sha256(generateToken(8)), // placeholder, replaced below
         expiresAt: new Date(Date.now() + this.auth.refreshTtl * 1000),
       },
@@ -269,10 +397,13 @@ export class AuthService {
     });
 
     return {
-      accessToken,
-      refreshToken,
-      expiresIn: this.auth.accessTtl,
-      tokenType: 'Bearer',
+      tokens: {
+        accessToken,
+        refreshToken,
+        expiresIn: this.auth.accessTtl,
+        tokenType: 'Bearer',
+      },
+      session,
     };
   }
 

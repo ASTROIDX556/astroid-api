@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { Queues } from '../../queues/queues.constants';
 import { DomainEventName } from '../../events/event-names';
+import { paginationQuerySchema } from '../../common/helpers/pagination';
 
 const getJob = vi.fn();
 const add = vi.fn();
@@ -11,6 +12,7 @@ const eventsClose = vi.fn();
 const eventsOn = vi.fn();
 
 vi.mock('bullmq', () => ({
+  UnrecoverableError: class UnrecoverableError extends Error {},
   Queue: vi.fn().mockImplementation((name: string) => ({
     name,
     getJob,
@@ -40,6 +42,7 @@ function buildMockPrisma() {
   const domainEvent = {
     create: vi.fn().mockResolvedValue({ id: 'evt-1' }),
     findMany: vi.fn().mockResolvedValue([]),
+    count: vi.fn().mockResolvedValue(0),
   };
   return {
     domainEvent,
@@ -51,10 +54,16 @@ function buildExhaustedJob(overrides: Record<string, unknown> = {}) {
   return {
     id: 'job-123',
     name: 'webhook-delivery',
-    data: { webhookId: 'wh-1', organizationId: 'org-1', url: 'https://example.com/hook' },
+    data: {
+      webhookId: 'wh-1',
+      eventId: 'evt-1',
+      organizationId: 'org-1',
+      url: 'https://example.com/hook',
+    },
     attemptsMade: 5,
     stacktrace: ['Error: HTTP 500 (attempt 5)', '    at deliver (webhook.worker.ts:88)'],
     opts: { attempts: 5, backoff: { type: 'exponential' } },
+    getState: vi.fn().mockResolvedValue('failed'),
     remove,
     ...overrides,
   };
@@ -183,6 +192,35 @@ describe('DeadLetterService', () => {
       expect(result.requeuedJobId).toMatch(/^dlq-retry-job-123-\d+$/);
     });
 
+    it('refuses to re-drive a delivery that is already in flight', async () => {
+      getJob
+        .mockResolvedValueOnce(buildExhaustedJob())
+        .mockResolvedValueOnce({
+          id: 'webhook-delivery-evt-1-wh-1',
+          getState: vi.fn().mockResolvedValue('active'),
+        });
+
+      await expect(service.requeue(Queues.Webhooks, 'job-123')).rejects.toThrow(
+        /already active/,
+      );
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('re-drives the delivery once the previous attempt is no longer in flight', async () => {
+      getJob
+        .mockResolvedValueOnce(buildExhaustedJob())
+        .mockResolvedValueOnce({
+          id: 'webhook-delivery-evt-1-wh-1',
+          getState: vi.fn().mockResolvedValue('failed'),
+        });
+
+      await expect(service.requeue(Queues.Webhooks, 'job-123')).resolves.toMatchObject({
+        queue: Queues.Webhooks,
+        jobId: 'job-123',
+      });
+      expect(add).toHaveBeenCalledTimes(1);
+    });
+
     it('throws a clear error for an unknown queue', async () => {
       await expect(service.requeue('nope', 'job-123')).rejects.toThrow(
         'Unknown BullMQ queue',
@@ -229,8 +267,10 @@ describe('DeadLetterService', () => {
   describe('listForOrganization', () => {
     it('queries the ledger scoped to DLQ events and an organization', async () => {
       prismaMock.domainEvent.findMany.mockResolvedValue([{ id: 'evt-1' }]);
+      prismaMock.domainEvent.count.mockResolvedValue(1);
+      const query = paginationQuerySchema.parse({});
 
-      const result = await service.listForOrganization('org-1', Queues.Webhooks);
+      const result = await service.listForOrganization('org-1', Queues.Webhooks, query);
 
       expect(prismaMock.domainEvent.findMany).toHaveBeenCalled();
       const where = (prismaMock.domainEvent.findMany as Mock).mock.calls[0][0].where;
@@ -241,7 +281,52 @@ describe('DeadLetterService', () => {
         DomainEventName.JobPurged,
       ]);
       expect(where.payload).toEqual({ path: ['queue'], equals: 'webhooks' });
-      expect(result).toHaveLength(1);
+      expect(result.items).toHaveLength(1);
+      expect(result.meta).toMatchObject({
+        page: 1,
+        pageSize: 20,
+        total: 1,
+        totalPages: 1,
+      });
+    });
+
+    it('slices the ledger with the requested offset/limit and occurredAt sort', async () => {
+      prismaMock.domainEvent.findMany.mockResolvedValue([{ id: 'evt-11' }]);
+      prismaMock.domainEvent.count.mockResolvedValue(35);
+      const query = paginationQuerySchema.parse({ offset: '10', limit: '10' });
+
+      const result = await service.listForOrganization('org-1', undefined, query);
+
+      expect(prismaMock.domainEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          skip: 10,
+          take: 10,
+          orderBy: { occurredAt: 'desc' },
+        }),
+      );
+      expect(prismaMock.domainEvent.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ organizationId: 'org-1' }),
+      });
+      expect(result.items).toEqual([{ id: 'evt-11' }]);
+      expect(result.meta).toEqual({
+        page: 2,
+        pageSize: 10,
+        total: 35,
+        totalPages: 4,
+        hasNextPage: true,
+        hasPreviousPage: true,
+      });
+    });
+
+    it('uses occurredAt when a caller requests an unsupported sort field', async () => {
+      prismaMock.domainEvent.count.mockResolvedValue(0);
+      const query = paginationQuerySchema.parse({ sort: 'payload' });
+
+      await service.listForOrganization('org-1', undefined, query);
+
+      expect(prismaMock.domainEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: { occurredAt: 'desc' } }),
+      );
     });
   });
 
