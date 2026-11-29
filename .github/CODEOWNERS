@@ -1,0 +1,9 @@
+# Security-sensitive paths need the owner's review (enable "Require review from
+# Code Owners" in the main branch protection rule for this to be enforced).
+/.github/            @Cjay-Cyber-2
+/scripts/security/   @Cjay-Cyber-2
+/CLAUDE.md           @Cjay-Cyber-2
+/package.json        @Cjay-Cyber-2
+/package-lock.json   @Cjay-Cyber-2
+/.gitignore          @Cjay-Cyber-2
+/.eslintrc.js        @Cjay-Cyber-2
