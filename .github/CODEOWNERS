@@ -2,6 +2,7 @@
 # Code Owners" in the main branch protection rule for this to be enforced).
 /.github/            @Cjay-Cyber-2
 /scripts/security/   @Cjay-Cyber-2
+/AGENTS.md           @Cjay-Cyber-2
 /CLAUDE.md           @Cjay-Cyber-2
 /package.json        @Cjay-Cyber-2
 /package-lock.json   @Cjay-Cyber-2

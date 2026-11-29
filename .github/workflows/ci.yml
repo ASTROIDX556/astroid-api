@@ -10,15 +10,19 @@ permissions:
   contents: read
 
 jobs:
-  # Runs before anything that executes repository code (npm scripts, eslint
-  # configs, tests). If it fails, no other job runs.
-  security-gate:
-    name: security-gate
+  # The single security check. Runs before anything that executes repository
+  # code (npm scripts, eslint configs, tests); if it fails, no other job runs.
+  # Layers: heuristic scanner (hidden/obfuscated code, disguised files, auto-run
+  # hooks, AI-agent injection, invisible Unicode), ClamAV with heuristics, and
+  # npm registry signature verification with install scripts disabled.
+  malware-scan:
+    name: malware-scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code under test
         uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Checkout trusted scanner from the base branch
@@ -35,7 +39,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Static malware scan (nothing from the tree is executed)
+      - name: 1/4 Heuristic scan (nothing from the tree is executed)
         run: |
           if [ -f .trusted-base/scripts/security/scan-malware.mjs ]; then
             mv .trusted-base "$RUNNER_TEMP/trusted"
@@ -47,8 +51,69 @@ jobs:
           fi
           node "$scanner" .
 
+      - name: 2/4 Flag changes to security-sensitive files
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- \
+            .github/ scripts/ AGENTS.md CLAUDE.md package.json package-lock.json \
+            .gitignore .eslintrc.js .npmrc .vscode/ .idea/ .devcontainer/ .husky/ || true)
+          if [ -n "$changed" ]; then
+            echo "::warning title=Security-sensitive files changed::A maintainer must review these by hand before merging:"
+            echo "$changed"
+          fi
+
+      - name: Install ClamAV
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam 2>/dev/null || true
+
+      - name: Cache ClamAV virus definitions
+        uses: actions/cache@v4
+        with:
+          path: /var/lib/clamav
+          key: clamav-db-${{ github.run_id }}
+          restore-keys: clamav-db-
+
+      - name: Update virus definitions
+        run: |
+          sudo freshclam --quiet
+          sudo chmod -R a+rX /var/lib/clamav
+
+      - name: 3/4 ClamAV scan with heuristics
+        run: |
+          set +e
+          clamscan --infected --recursive --exclude-dir="^\.git$" \
+            --heuristic-alerts=yes --heuristic-scan-precedence=yes --detect-pua=yes \
+            --alert-broken=yes --alert-encrypted=yes --alert-macros=yes --alert-exceeds-max=yes \
+            --scan-archive=yes --max-filesize=4000M --max-scansize=4000M \
+            -l clamscan-report.txt .
+          status=$?
+          set -e
+          if [ "$status" -eq 1 ]; then
+            echo "::error title=Malware detected::ClamAV flagged files (see the clamav-report artifact). Do not merge."
+            exit 1
+          elif [ "$status" -gt 1 ]; then
+            echo "::error title=Scan error::ClamAV did not complete (exit $status). Treat as failed."
+            exit 1
+          fi
+
+      - name: 4/4 Verify dependency registry signatures (no package scripts run)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit signatures
+
+      - name: Upload ClamAV report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clamav-report
+          path: clamscan-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
   verify-migrations:
-    needs: security-gate
+    needs: malware-scan
     runs-on: ubuntu-latest
 
     services:
@@ -103,7 +168,7 @@ jobs:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/astroid_verify?schema=public
 
   lint-and-typecheck:
-    needs: security-gate
+    needs: malware-scan
     runs-on: ubuntu-latest
 
     services:
@@ -144,7 +209,7 @@ jobs:
         run: npm run typecheck
 
   unit-tests:
-    needs: security-gate
+    needs: malware-scan
     runs-on: ubuntu-latest
 
     services:
@@ -201,7 +266,7 @@ jobs:
         run: npm run test
 
   docs:
-    needs: security-gate
+    needs: malware-scan
     runs-on: ubuntu-latest
 
     services:
