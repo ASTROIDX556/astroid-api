@@ -202,6 +202,9 @@ export class ApiKeyResponseDto {
   })
   rateLimitPerMinute?: number | null;
 
+  @ApiPropertyOptional({ description: 'Requests-per-day override for this key', example: 100000 })
+  rateLimitPerDay?: number | null;
+
   @ApiPropertyOptional({ description: 'Moment the key was last used', example: '2026-01-15T10:30:00.000Z' })
   lastUsedAt?: string;
 
