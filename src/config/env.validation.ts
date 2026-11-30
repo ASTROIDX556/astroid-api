@@ -478,6 +478,7 @@ export const environmentSchema = z
     ...metricsEnvSchema.shape,
     ...shutdownEnvSchema.shape,
     ...healthEnvSchema.shape,
+    ...rotationEnvSchema.shape,
     ...aiEnvSchema.shape,
     ...encryptionEnvSchema.shape,
   })
