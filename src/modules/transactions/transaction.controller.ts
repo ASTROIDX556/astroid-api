@@ -108,7 +108,7 @@ export class TransactionController {
     description:
       'Required key for replay-safe transaction submission (1-128 allowed ASCII characters). ' +
       'Repeating the same key with the same body replays the original response with ' +
-      '`Idempotency-Replayed: true`; reusing it with a different body answers 409 without ' +
+      '`Idempotency-Replayed: true`; reusing it with a different body answers 422 without ' +
       'creating another transaction.',
   })
   @ApiEnvelope(TransactionSubmissionDto, {

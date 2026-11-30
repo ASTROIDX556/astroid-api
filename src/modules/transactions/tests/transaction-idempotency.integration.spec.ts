@@ -15,7 +15,7 @@ import { TransactionService } from '../transaction.service';
 
 /**
  * In-memory `idempotency_records` table. It enforces the same
- * `(principalId, route, keyHash)` uniqueness as the database constraint, so the
+ * `(scope, route, keyHash)` uniqueness as the database constraint, so the
  * production IdempotencyService runs against it unchanged.
  */
 function createPrisma() {
@@ -24,6 +24,7 @@ function createPrisma() {
 
   const matchesIdentity = (row: IdempotencyRecord, where: Record<string, unknown>) =>
     (typeof where.principalId !== 'string' || row.principalId === where.principalId) &&
+    (typeof where.scope !== 'string' || row.scope === where.scope) &&
     (typeof where.route !== 'string' || row.route === where.route) &&
     (typeof where.keyHash !== 'string' || row.keyHash === where.keyHash);
 
@@ -49,7 +50,7 @@ function createPrisma() {
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
           const duplicate = [...rows.values()].some(
             (row) =>
-              row.principalId === data.principalId &&
+              row.scope === data.scope &&
               row.route === data.route &&
               row.keyHash === data.keyHash,
           );
@@ -57,6 +58,7 @@ function createPrisma() {
           const row: IdempotencyRecord = {
             id: `idempotency_${(sequence += 1)}`,
             principalId: data.principalId as string,
+            scope: data.scope as string,
             route: data.route as string,
             keyHash: data.keyHash as string,
             requestHash: data.requestHash as string,
@@ -74,7 +76,7 @@ function createPrisma() {
         }),
         findUnique: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
           if (typeof where.id === 'string') return rows.get(where.id) ?? null;
-          const identity = where.principalId_route_keyHash as Record<string, unknown>;
+          const identity = where.scope_route_keyHash as Record<string, unknown>;
           return [...rows.values()].find((row) => matchesIdentity(row, identity)) ?? null;
         }),
         update: vi.fn(
@@ -207,13 +209,13 @@ describe('POST /transactions idempotency', () => {
     expect(second.response.statusCode).toBe(201);
   });
 
-  it('answers 409 without enqueuing when the same key carries a different body', async () => {
+  it('answers 422 without enqueuing when the same key carries a different body', async () => {
     await submit('order-42', 'req_1');
 
     const error: unknown = await submit('order-42', 'req_2', { ...BODY, amount: '99' }).catch(
       (reason: unknown) => reason,
     );
-    expect((error as { getStatus?: () => number }).getStatus?.()).toBe(409);
+    expect((error as { getStatus?: () => number }).getStatus?.()).toBe(422);
     expect(create).toHaveBeenCalledTimes(1);
     expect(store.rows.size).toBe(1);
   });
