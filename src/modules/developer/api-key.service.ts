@@ -13,6 +13,7 @@ import { Paginated } from '../../common/interfaces/api-response.interface';
 import { generateApiKey, safeEqual, verifyArgon2, sha256 } from '../../utils/crypto.util';
 import { DEFAULT_API_KEY_SCOPES } from '../../common/constants/scopes';
 import { authConfig } from '../../config/auth.config';
+import { rotationConfig } from '../../config/rotation.config';
 import { AuditService } from '../audit/audit.service';
 
 const SORTABLE = ['createdAt', 'name', 'lastUsedAt'];
@@ -204,25 +205,9 @@ export class ApiKeyService {
    * checks it is neither revoked nor expired, and updates lastUsedAt. Returns the owning key or null.
    */
   async verify(rawKey: string) {
-    if (!rawKey || rawKey.trim().length === 0) {
+    if (!rawKey || typeof rawKey !== 'string' || rawKey.trim().length === 0) {
       return null;
     }
-    const key = await this.repository.findByHash(sha256(rawKey.trim()));
-    if (!key) {
-      return null;
-    }
-
-    // Revoked keys are never valid.
-    if (key.revokedAt) {
-      return null;
-    }
-
-    // Check grace period expiry for predecessor keys.
-    if (key.graceExpiresAt && key.graceExpiresAt.getTime() < Date.now()) {
-      return null;
-    }
-
-    
     const trimmedKey = rawKey.trim();
     
     // The hash algorithm is not known before the key is found, so candidates are
@@ -240,6 +225,10 @@ export class ApiKeyService {
         continue;
       }
       if (key.status === 'rotating' && (!key.previousKeyExpiresAt || key.previousKeyExpiresAt.getTime() <= now)) {
+        continue;
+      }
+      // A predecessor replaced through rotateKey stops at the end of its grace period.
+      if (key.graceExpiresAt && key.graceExpiresAt.getTime() <= now) {
         continue;
       }
       
@@ -283,6 +272,11 @@ export class ApiKeyService {
    * The predecessor key remains valid until its grace period expires.
    * Revoking the replacement immediately invalidates the predecessor.
    */
+  /** Grace period a rotated predecessor stays valid (API_KEY_ROTATION_GRACE_PERIOD_HOURS). */
+  private getGracePeriodMillis(): number {
+    return rotationConfig().apiKeyRotationGracePeriodHours * 3_600_000;
+  }
+
   async rotateKey(organizationId: string, actorId: string, keyId: string) {
     // 1. Find the key being rotated and verify ownership.
     const predecessor = await this.repository.findById(organizationId, keyId);
@@ -310,64 +304,47 @@ export class ApiKeyService {
     }
 
     // 5. Generate the replacement key.
-    const { raw, prefix, hashedKey } = generateApiKey('live');
+    const { raw, prefix, hashedKey } = await generateApiKey('live');
+    const graceExpiresAt = new Date(Date.now() + this.getGracePeriodMillis());
 
-    // 6. Begin a Prisma transaction for atomicity.
-    const result = await this.prisma.$transaction(async (tx) => {
-      // 6a. Create the replacement key.
-      const replacement = await tx.apiKey.create({
-        data: {
-          organizationId,
-          createdById: actorId,
-          name: `${predecessor.name} (replacement)`,
-          prefix,
-          hashedKey,
-          permissions: predecessor.permissions,
-          allowedIps: predecessor.allowedIps,
-        },
-      });
+    // 6. Create the replacement pointing back at its predecessor, then start
+    //    the predecessor's grace period.
+    const replacement = await this.repository.create({
+      organizationId,
+      createdById: actorId,
+      name: `${predecessor.name} (replacement)`,
+      prefix,
+      lastFour: raw.slice(-4),
+      status: 'active',
+      hashedKey,
+      scopes: predecessor.scopes,
+      permissions: predecessor.permissions,
+      allowedIps: predecessor.allowedIps,
+      rateLimitPerMinute: predecessor.rateLimitPerMinute ?? null,
+      rateLimitPerDay: predecessor.rateLimitPerDay ?? null,
+      rotatedFromId: predecessor.id,
+    });
+    await this.repository.update(predecessor.id, { graceExpiresAt });
 
-      // 6b. Update the predecessor: set graceExpiresAt.
-      await tx.apiKey.update({
-        where: { id: predecessor.id },
-        data: {
-          graceExpiresAt: new Date(Date.now() + this.getGracePeriodMillis()),
-        },
-      });
-
-      // 6c. Set the replacement's rotatedFromId to point to the predecessor.
-      await tx.apiKey.update({
-        where: { id: replacement.id },
-        data: { rotatedFromId: predecessor.id },
-      });
-
-      // 6d. Record the audit event.
-      await this.auditService.record({
-        organizationId: predecessor.organizationId,
-        userId: actorId,
-        action: 'API_KEY_ROTATE',
-        entity: 'ApiKey',
-        entityId: predecessor.id,
-        oldValue: {
-          keyId: predecessor.id,
-          name: predecessor.name,
-        },
-        newValue: {
-          keyId: replacement.id,
-          name: replacement.name,
-        },
-      });
-
-      return { replacement, predecessor };
+    // 7. Record the audit event.
+    await this.auditService?.record({
+      organizationId: predecessor.organizationId,
+      userId: actorId,
+      action: 'API_KEY_ROTATE',
+      entity: 'ApiKey',
+      entityId: predecessor.id,
+      oldValue: { keyId: predecessor.id, name: predecessor.name },
+      newValue: { keyId: replacement.id, name: replacement.name },
     });
 
-    // 7. Return the plaintext replacement key exactly once.
+    // 8. Return the plaintext replacement key exactly once.
     return {
-      id: result.replacement.id,
-      name: result.replacement.name,
-      prefix: result.replacement.prefix,
-      permissions: result.replacement.permissions,
-      graceExpiresAt: result.predecessor.graceExpiresAt,
+      id: replacement.id,
+      name: replacement.name,
+      prefix: replacement.prefix,
+      permissions: replacement.permissions,
+      allowedIps: replacement.allowedIps,
+      graceExpiresAt,
       key: raw,
     };
   }
