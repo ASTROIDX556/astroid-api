@@ -377,7 +377,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             eventName,
             eventId,
             payload,
-            status: 'FAILED',
+            status: 'DEAD_LETTER',
             attempts: job.attemptsMade + 1,
             lastError: failedReason,
             responseStatus,
@@ -408,7 +408,6 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             errorMessage: error instanceof Error ? error.message : 'Webhook delivery failed',
           });
         }
-
         if (error instanceof WebhookDestinationError) {
           errorMessage = error.message;
           await this.persistState({
