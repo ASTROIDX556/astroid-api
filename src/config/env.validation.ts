@@ -79,9 +79,6 @@ export const balanceCacheEnvSchema = z.object({
   // Namespace of the cache entries. Two deployments (staging, production, …)
   // that share a Redis instance never share a balance entry.
   BALANCE_CACHE_ENV: z.string().min(1).default(process.env.NODE_ENV ?? 'development'),
-  // Native XLM balance below which a wallet is reported as low. Read by the
-  // balance cache watcher on every refresh.
-  LOW_XLM_THRESHOLD: z.coerce.number().nonnegative().default(10),
 });
 
 export const authEnvSchema = z.object({
