@@ -185,6 +185,8 @@ export interface WebhookRequestOptions {
   headers: Record<string, string>;
   body: Buffer;
   timeoutMs: number;
+  /** Aborts the delivery early (in addition to the timeoutMs deadline). */
+  signal?: AbortSignal;
 }
 
 export interface WebhookResponse {
@@ -213,7 +215,7 @@ function requestPinnedHttps(
     const attemptAddress = (index: number): void => {
       const address = addresses[index];
       const remainingMs = deadline - Date.now();
-      if (!address || remainingMs <= 0) {
+      if (!address || remainingMs <= 0 || options.signal?.aborted) {
         settled = true;
         reject(new Error('Webhook delivery request failed'));
         return;
@@ -248,10 +250,13 @@ function requestPinnedHttps(
         },
       );
       const timeout = setTimeout(() => request.destroy(new Error('Webhook request timed out')), remainingMs);
+      const onAbort = () => request.destroy(new Error('Webhook request aborted'));
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      request.once('close', () => options.signal?.removeEventListener('abort', onAbort));
       request.once('error', () => {
         clearTimeout(timeout);
         if (settled) return;
-        if (index + 1 < addresses.length) {
+        if (index + 1 < addresses.length && !options.signal?.aborted) {
           attemptAddress(index + 1);
         } else {
           settled = true;
