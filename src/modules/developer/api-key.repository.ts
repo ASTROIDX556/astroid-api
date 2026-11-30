@@ -34,6 +34,7 @@ export class ApiKeyRepository {
           scopes: true,
           allowedIps: true,
           rateLimitPerMinute: true,
+          rateLimitPerDay: true,
           lastUsedAt: true,
           expiresAt: true,
           revokedAt: true,
