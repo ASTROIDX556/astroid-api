@@ -41,7 +41,11 @@ describe('Health probes over HTTP', () => {
 
   const dbIndicator = { check: vi.fn() };
   const redisIndicator = { checkHealth: vi.fn() };
-  const stellarIndicator = { checkHealth: vi.fn(), checkSorobanRpcReadiness: vi.fn() };
+  const stellarIndicator = {
+    checkHealth: vi.fn(),
+    checkSorobanRpcHealth: vi.fn(),
+    checkSorobanRpcReadiness: vi.fn(),
+  };
   const sorobanUp = () => ({ status: 'up', latencyMs: 40, timestamp: new Date().toISOString() });
   const queueIndicator = { checkHealth: vi.fn() };
 
@@ -96,6 +100,9 @@ describe('Health probes over HTTP', () => {
     dbIndicator.check.mockReset().mockResolvedValue(databaseUp());
     redisIndicator.checkHealth.mockReset().mockResolvedValue(cacheUp());
     queueIndicator.checkHealth.mockReset().mockResolvedValue(cacheUp());
+    stellarIndicator.checkSorobanRpcHealth
+      .mockReset()
+      .mockResolvedValue({ status: 'up', latencyMs: 40, url: 'https://soroban' });
     stellarIndicator.checkSorobanRpcReadiness.mockReset().mockResolvedValue(sorobanUp());
   });
 
@@ -130,7 +137,7 @@ describe('Health probes over HTTP', () => {
   });
 
   it('answers GET /health/ready with 503 when the Soroban RPC is down', async () => {
-    stellarIndicator.checkSorobanRpcHealth.mockResolvedValue({
+    stellarIndicator.checkSorobanRpcReadiness.mockResolvedValue({
       status: 'down',
       latencyMs: 2000,
       url: 'https://soroban.internal',
@@ -149,7 +156,7 @@ describe('Health probes over HTTP', () => {
           database: { status: 'up' },
           cache: { status: 'up' },
           queue: { status: 'up' },
-          soroban: { status: 'down', error: 'timeout' },
+          sorobanRpc: { status: 'down', error: 'timeout' },
         },
       },
     });

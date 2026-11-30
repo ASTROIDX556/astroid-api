@@ -83,6 +83,9 @@ export class WebhookDeliveryService {
       const baseOptions = this.config ? webhookJobOptionsFor(this.settings) : webhookJobOptions;
       const options: JobsOptions & { group?: string } = {
         ...baseOptions,
+        // One delivery per (event, subscription): a re-dispatch of the same
+        // event reuses the job instead of sending the webhook twice.
+        jobId: buildWebhookJobId(data.eventId, data.webhookId),
         group: buildWebhookConcurrencyGroup(data.webhookId),
       };
       await this.webhookQueue.add(

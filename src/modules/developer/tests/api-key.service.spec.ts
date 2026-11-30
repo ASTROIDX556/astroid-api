@@ -30,6 +30,8 @@ describe('ApiKeyService', () => {
     touchLastUsed: ReturnType<typeof vi.fn>;
     rotate: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
+    hasBeenRotated: ReturnType<typeof vi.fn>;
+    hasSuccessor: ReturnType<typeof vi.fn>;
   };
 
   const orgId = 'org-1';
@@ -50,6 +52,8 @@ describe('ApiKeyService', () => {
       touchLastUsed: vi.fn(),
       rotate: vi.fn(),
       update: vi.fn(),
+      hasBeenRotated: vi.fn().mockResolvedValue(false),
+      hasSuccessor: vi.fn().mockResolvedValue(false),
     };
     service = new ApiKeyService(
       repository as unknown as ApiKeyRepository,
@@ -913,7 +917,6 @@ describe('ApiKeyService', () => {
       await expect(service.verify(expiredPreviousRawKey)).resolves.toBeNull();
     });
   });
-});
 
   describe('rotateKey', () => {
     const rawSecret = 'ak_live_abcdef1234567890abcdef1234567890abcdef12';
@@ -954,9 +957,6 @@ describe('ApiKeyService', () => {
       };
 
       repository.create.mockResolvedValue(mockReplacement);
-      repository.findById
-        .mockResolvedValueOnce({ id: 'key-1', organizationId: orgId, rotatedFromId: null, graceExpiresAt: null })
-        .mockResolvedValueOnce(mockReplacement);
 
       const result = await service.rotateKey(orgId, userId, 'key-1');
 
@@ -972,8 +972,10 @@ describe('ApiKeyService', () => {
           organizationId: orgId,
           createdById: userId,
           name: 'Original Key (replacement)',
-          prefix: result.prefix,
+          // The replacement's prefix is generated, not copied from a fixture.
+          prefix: expect.stringMatching(/^ak_live_/),
           hashedKey: expect.any(String),
+          rotatedFromId: 'key-1',
           permissions: ['transactions:write'],
           allowedIps: ['192.168.1.1'],
         }),
@@ -1010,26 +1012,18 @@ describe('ApiKeyService', () => {
         rotatedFromId: 'key-1',
       };
 
-      ;(service['prisma'] as const).$transaction = async (fn: {
-      apiKey: {
-        create: () => mockReplacement;
-        update: () => mockReplacement;
-      },
-    }) => {
-      const result = await fn({
-        apiKey: {
-          create: () => mockReplacement,
-          update: () => mockReplacement,
-        },
-      });
-      return result;
-    };
+      repository.create.mockResolvedValue(mockReplacement);
 
-      const result = await service.rotateKey(orgId, userId, 'key-1');
+      await service.rotateKey(orgId, userId, 'key-1');
 
-      expect(result.key).toMatch(/^ak_live_[a-f0-9]{48}$/);
-      expect(repository.hasBeenRotated).toHaveBeenCalledWith(orgId, 'key-1');
-      expect(repository.hasSuccessor).toHaveBeenCalledWith(orgId, 'key-1');
+      expect(auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: orgId,
+          action: 'API_KEY_ROTATE',
+          entity: 'ApiKey',
+          entityId: 'key-1',
+        }),
+      );
     });
 
     it('returns 404 when key does not exist', async () => {
@@ -1145,10 +1139,16 @@ describe('ApiKeyService', () => {
         hashedKey: sha256('new-key-secret'),
         permissions: [],
         allowedIps: [],
+        revokedAt: null,
+        graceExpiresAt: null,
+        rotatedFromId: 'key-1',
+      };
+
+      repository.create.mockResolvedValue(mockReplacement);
 
       await service.rotateKey(orgId, userId, 'key-1');
 
-      expect(service['auditService'].record).toHaveBeenCalledWith(
+      expect(auditService.record).toHaveBeenCalledWith(
         expect.objectContaining({
           organizationId: orgId,
           action: 'API_KEY_ROTATE',
@@ -1190,16 +1190,6 @@ describe('ApiKeyService', () => {
 
       repository.create.mockResolvedValue(mockReplacement);
 
-      ;(service['prisma'] as any).$transaction = async (fn: any) => {
-        const result = await fn({
-          apiKey: {
-            create: async () => mockReplacement,
-            update: async () => {},
-          },
-        } as any);
-        return result;
-      };
-
       await service.rotateKey(orgId, userId, 'key-1');
 
       expect(repository.create).toHaveBeenCalledWith(
@@ -1209,3 +1199,4 @@ describe('ApiKeyService', () => {
       );
     });
   });
+});

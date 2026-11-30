@@ -391,7 +391,16 @@ model Budget {
   spent          Decimal      @default(0) @db.Decimal(30, 7)
   period         BudgetPeriod @default(MONTHLY)
   periodStart    DateTime     @default(now())
-  periodEnd      DateTime?    @default(now())
+  // End of the current fixed period; null for ONE_TIME budgets.
+  periodEnd      DateTime?
+  // Immutable first period anchor: month-end clamping is always relative to it.
+  periodAnchor   DateTime?
+  // Number of completed periods since periodAnchor.
+  periodIndex    Int          @default(0)
+  // IANA timezone used for period boundaries (e.g. Africa/Lagos).
+  timezone       String       @default("UTC")
+  // Amount transferred into the next period when one elapses.
+  carryOverRule  BudgetCarryOverRule @default(NONE)
   rollover       Boolean      @default(false)
   enabled        Boolean      @default(true)
   // Per-budget override of the percentage thresholds that emit budget alerts.
@@ -787,6 +796,10 @@ model ApiKey {
   rotatedAt      DateTime?
   previousKeyExpiresAt DateTime?
   replacementId  String?
+  // Predecessor key this key was rotated from; null for an original key.
+  rotatedFromId  String?
+  // When this predecessor key stops being accepted after a rotation.
+  graceExpiresAt DateTime?
   createdAt      DateTime  @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

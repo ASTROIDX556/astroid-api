@@ -318,6 +318,7 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
           },
           body,
           timeoutMs: this.config.webhookHttpTimeoutMs,
+          signal: AbortSignal.timeout(this.config.webhookHttpTimeoutMs),
         });
 
         // Capture responseStatus IMMEDIATELY after the response is received
@@ -389,6 +390,14 @@ export class WebhooksProcessor extends WorkerHost implements OnModuleDestroy {
             category: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
             code: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
             circuitStatus: 'CLOSED',
+          });
+          // A permanent rejection is never retried, so it is dead-lettered now.
+          await this.deadLetter?.recordTerminalFailure(job, {
+            failedReason,
+            attemptsMade: job.attemptsMade + 1,
+            responseStatus,
+            failureCategory: responseStatus === undefined ? WebhookFailureCategory.Permanent : classification.category,
+            failureCode: responseStatus === undefined ? 'WEBHOOK_CONFIGURATION' : classification.code,
           });
           throw error;
         }

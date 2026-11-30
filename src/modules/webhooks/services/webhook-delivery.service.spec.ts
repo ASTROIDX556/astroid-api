@@ -5,6 +5,7 @@ import { Queue } from 'bullmq';
 import { WebhookJobData } from '../types/webhook-job.types';
 import { DEFAULT_WEBHOOK_CONFIG } from '../../../config/webhook.config';
 import { RequestContext } from '../../../common/context/request-context';
+import { buildWebhookJobId } from '../../../queues/webhook.queue';
 
 describe('WebhookDeliveryService', () => {
   let service: WebhookDeliveryService;
