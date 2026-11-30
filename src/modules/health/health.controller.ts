@@ -96,8 +96,12 @@ export class HealthController {
       { name: 'cache', run: (timeoutMs) => this.redisIndicator.checkHealth(timeoutMs) },
       { name: 'queue', run: (timeoutMs) => this.queueIndicator.checkHealth(timeoutMs) },
       // Only the Soroban RPC is critical: Horizon is probed by the diagnostics
-      // endpoint, so a Horizon outage cannot take the API out of rotation.
-      { name: 'soroban', run: (timeoutMs) => this.stellarIndicator.checkSorobanRpcHealth(timeoutMs) },
+      // endpoint, so a Horizon outage cannot take the API out of rotation. A node
+      // that answers but reports degraded health counts as down for readiness.
+      {
+        name: 'sorobanRpc',
+        run: (timeoutMs) => this.stellarIndicator.checkSorobanRpcReadiness(timeoutMs),
+      },
     ];
   }
 
@@ -154,7 +158,7 @@ export class HealthController {
         req,
         res,
         HttpStatus.SERVICE_UNAVAILABLE,
-        shuttingDown(['database', 'cache', 'queue', 'soroban']),
+        shuttingDown(this.readinessChecks.map((check) => check.name)),
       );
     }
 
