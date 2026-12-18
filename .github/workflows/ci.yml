@@ -18,6 +18,7 @@ jobs:
   malware-scan:
     name: malware-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code under test
         uses: actions/checkout@v4
@@ -306,3 +307,43 @@ jobs:
 
       - name: Verify the OpenAPI documentation
         run: npm run docs:check
+
+  # Branch protection on main requires a check called "clamav", a name left over
+  # from an earlier version of this workflow. Without a job reporting it, GitHub
+  # waits forever and no PR can merge. It passes only if malware-scan (which runs ClamAV) passed; failed, skipped
+  # and cancelled all count as failure.
+  clamav:
+    name: clamav
+    needs: [malware-scan]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every result to be success
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "::error::Upstream job finished as $r, not success."; exit 1; }
+          done
+
+  # Branch protection on main requires a check called "build-and-test", a name left over
+  # from an earlier version of this workflow. Without a job reporting it, GitHub
+  # waits forever and no PR can merge. It passes only if the scan, lint, typecheck and unit tests all passed; failed, skipped
+  # and cancelled all count as failure.
+  build-and-test:
+    name: build-and-test
+    needs: [malware-scan, lint-and-typecheck, unit-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every result to be success
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "::error::Upstream job finished as $r, not success."; exit 1; }
+          done
